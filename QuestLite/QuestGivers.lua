@@ -1,0 +1,354 @@
+-- Quest givers ("!") on the world map, for every zone.
+-- The game gives addons no quest giver data on Forever, so this uses a small
+-- bundled table of quest starts (QuestStarts.lua, generated from QuestieDB's
+-- Forever data; GPL-3.0) and checks each quest against your character:
+-- level, race, class, faction, completed/active quests, prerequisites,
+-- exclusive quests and profession skill.
+-- Switched off once automatically when OneForAll is found (it draws its own
+-- givers); can be turned back on by hand.
+
+local ADDON, ns = ...
+local HBDPins = LibStub and LibStub("HereBeDragons-Pins-2.0", true)
+local DATA = ns.StartsData
+if not HBDPins or not DATA then return end
+
+local REF = ADDON .. "-givers"
+local SIZE = 16
+local pool, active = {}, {}
+local lastSig
+
+local function Enabled() return ns.db and ns.db.questGivers end
+
+local function ShowTrivial()
+    return C_Minimap and C_Minimap.IsTrackingHiddenQuests and C_Minimap.IsTrackingHiddenQuests()
+end
+
+---------------------------------------------------------------------------
+-- Availability
+---------------------------------------------------------------------------
+local player = {}
+local function ReadPlayer()
+    player.level = UnitLevel("player") or 1
+    player.race = select(3, UnitRace("player"))
+    player.class = select(3, UnitClass("player"))
+    local f = UnitFactionGroup("player")
+    player.faction = f == "Alliance" and "A" or f == "Horde" and "H" or nil
+    -- Grey ("trivial") cutoff, Classic rules: quests at or below this level are grey.
+    local L = player.level
+    local grey = L <= 5 and 0 or L <= 39 and (L - 5 - math.floor(L / 10)) or L <= 59 and (L - 1 - math.floor(L / 5)) or (L - 9)
+    player.greyBelow = grey + 1
+    player.skills = {}
+    if GetProfessions and GetProfessionInfo then
+        for _, index in pairs({ GetProfessions() }) do
+            local ok, _, _, rank, _, _, _, skillLine = pcall(GetProfessionInfo, index)
+            if ok and skillLine then player.skills[skillLine] = rank or 0 end
+        end
+    end
+end
+
+local completed -- questID -> true
+local stateDirty = true
+local function RefreshState()
+    ReadPlayer()
+    completed = {}
+    if C_QuestLog.GetAllCompletedQuestIDs then
+        for _, id in ipairs(C_QuestLog.GetAllCompletedQuestIDs() or {}) do completed[id] = true end
+    end
+    stateDirty = false
+end
+local function Done(id) return completed[id] or (C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id)) end
+local function OnQuest(id) return C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(id) end
+
+local function Has(list, value)
+    for _, v in ipairs(list) do if v == value then return true end end
+    return false
+end
+
+local function Trivial(id, level)
+    -- C_QuestLog.IsQuestTrivial is unreliable for quests you don't have (it called a
+    -- level 34 quest grey at 40), so use the Classic grey level instead.
+    return level and level > 0 and level < player.greyBelow or false
+end
+
+-- returns available, trivial, reason (why it's hidden)
+local function Available(id)
+    local q = DATA.Quests[id]
+    if not q then return false, false, "not in bundled data" end
+    local _, level, minLevel, races, classes, preGroup, preSingle, exclusive, skill, maxLevel, faction, repeatable = unpack(q, 1, 12)
+    if OnQuest(id) then return false, false, "already in your quest log" end
+    if Done(id) and not repeatable then return false, false, "already completed" end
+    if player.level < (minLevel or 0) then return false, false, "needs level " .. minLevel end
+    if maxLevel and player.level > maxLevel then return false, false, "max level " .. maxLevel end
+    if races and not Has(races, player.race) then return false, false, "race " .. tostring(player.race) .. " not in " .. table.concat(races, ",") end
+    if classes and not Has(classes, player.class) then return false, false, "class " .. tostring(player.class) .. " not in " .. table.concat(classes, ",") end
+    if faction and player.faction and faction ~= player.faction then return false, false, "other faction" end
+    if preGroup then for _, p in ipairs(preGroup) do if not Done(p) then return false, false, "needs quest " .. p .. " done" end end end
+    if preSingle then
+        local any = false
+        for _, p in ipairs(preSingle) do if Done(p) then any = true break end end
+        if not any then return false, false, "needs one of " .. table.concat(preSingle, ",") .. " done" end
+    end
+    if exclusive then for _, e in ipairs(exclusive) do
+        if Done(e) then return false, false, "later/exclusive quest " .. e .. " done" end
+        if OnQuest(e) then return false, false, "later/exclusive quest " .. e .. " in your log" end
+    end end
+    if skill and (player.skills[skill[1]] or -1) < (skill[2] or 0) then return false, false, "needs skill " .. skill[1] .. " " .. (skill[2] or 0) end
+    return true, Trivial(id, level)
+end
+
+-- /ql why <questID or name>
+function ns.GiverWhy(arg)
+    RefreshState()
+    local ids = {}
+    local n = tonumber(arg)
+    if n then ids[1] = n else
+        local want = (arg or ""):lower()
+        for id, q in pairs(DATA.Quests) do if q[1]:lower() == want then ids[#ids + 1] = id end end
+    end
+    if #ids == 0 then return { "no bundled quest matches \"" .. tostring(arg) .. "\"" } end
+    local out = { ("you: level %d, race %s, class %s, faction %s, grey at or below level %s"):format(
+        player.level, tostring(player.race), tostring(player.class), tostring(player.faction), tostring(player.greyBelow - 1)) }
+    for _, id in ipairs(ids) do
+        local q = DATA.Quests[id]
+        local ok, trivial, reason = Available(id)
+        local where = {}
+        for mapID, e in pairs(DATA.Starts) do
+            for i = 1, #e, 3 do if e[i] == id then where[#where + 1] = ("map %d %.1f,%.1f"):format(mapID, e[i+1] / 10, e[i+2] / 10) end end
+        end
+        out[#out + 1] = ("%d %s [%s]: %s (%s)"):format(id, q[1], tostring(q[2]),
+            ok and (trivial and "available, low level (shown only with Trivial Quests tracking)" or "available") or ("hidden: " .. reason),
+            #where > 0 and table.concat(where, "; ") or "no start location")
+    end
+    return out
+end
+
+---------------------------------------------------------------------------
+-- Pins
+---------------------------------------------------------------------------
+-- Objective text lives in the load-on-demand QuestLite_Text addon, loaded on first Shift-hover.
+local textTried, textError
+local function ObjectiveText(id)
+    if not QuestLiteObjectiveText and not textTried then
+        textTried = true
+        local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+        local exists = C_AddOns and C_AddOns.DoesAddOnExist and C_AddOns.DoesAddOnExist("QuestLite_Text")
+        if exists == false then
+            textError = "QuestLite_Text folder is missing from your AddOns folder"
+        elseif load then
+            local ok, loaded, reason = pcall(load, "QuestLite_Text")
+            if not ok then textError = tostring(loaded)
+            elseif not loaded and not QuestLiteObjectiveText then
+                textError = "QuestLite_Text did not load (" .. tostring(reason and (_G["ADDON_" .. reason] or reason) or "unknown") .. ")"
+            end
+        end
+        if textError then ns.Print("objective text: " .. textError) end
+    end
+    local t = QuestLiteObjectiveText and QuestLiteObjectiveText[id]
+    if not t then return end
+    local function plain(v) if v == nil or (ns.IsSecret and ns.IsSecret(v)) then return "" end return tostring(v) end
+    local name, class, race = plain(UnitName("player")), plain(UnitClass("player")), plain(UnitRace("player"))
+    local sex = UnitSex and UnitSex("player")
+    local female = not (ns.IsSecret and ns.IsSecret(sex)) and sex == 3
+    t = t:gsub("%$[Gg]%s*([^:;]-)%s*:%s*([^;]-)%s*;", function(m, f) return female and f or m end)
+    t = t:gsub("%$[Nn]", function() return name end)
+    t = t:gsub("%$[Cc]", function() return class end)
+    t = t:gsub("%$[Rr]", function() return race end)
+    t = t:gsub("%$[Bb]", "\n")
+    return t
+end
+
+local hovered, shiftShown
+local function Fill(self)
+    local q = DATA.Quests[self.questID]
+    if not q then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    local c = ns.DifficultyColor({ questID = self.questID, level = q[2] })
+    local title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(self.questID) or q[1]
+    GameTooltip:SetText(("[%d] %s"):format(q[2] or 0, title or q[1]), c.r, c.g, c.b)
+    GameTooltip:AddLine("Available quest", 1, 0.82, 0)
+    if self.trivial then GameTooltip:AddLine("Low level", 0.6, 0.6, 0.6) end
+    shiftShown = IsShiftKeyDown() and true or false
+    if shiftShown then
+        local ok, t = pcall(ObjectiveText, self.questID)
+        GameTooltip:AddLine(" ")
+        if not ok then
+            GameTooltip:AddLine("Objective text error: " .. tostring(t), 1, 0.3, 0.3, true)
+            ns.Print("objective text error: " .. tostring(t))
+        elseif t then GameTooltip:AddLine(t, 1, 1, 1, true)
+        elseif textError then GameTooltip:AddLine(textError, 1, 0.3, 0.3, true)
+        else GameTooltip:AddLine("No objective text for this quest.", 0.6, 0.6, 0.6, true) end
+    end
+    GameTooltip:Show()
+end
+
+-- While hovering, watch Shift directly (no reliance on key events).
+local watcher = CreateFrame("Frame")
+watcher:Hide()
+watcher:SetScript("OnUpdate", function(w)
+    if not hovered or not hovered:IsShown() or not GameTooltip:IsOwned(hovered) then
+        hovered = nil; w:Hide(); return
+    end
+    if (IsShiftKeyDown() and true or false) ~= shiftShown then ns.Safe("giver tooltip", Fill, hovered) end
+end)
+
+local function OnEnter(self)
+    hovered = self
+    ns.Safe("giver tooltip", Fill, self)
+    watcher:Show()
+end
+
+local function OnLeave()
+    hovered = nil
+    watcher:Hide()
+    GameTooltip:Hide()
+end
+
+local function Acquire()
+    local pin = table.remove(pool)
+    if not pin then
+        pin = CreateFrame("Button", nil, UIParent)
+        pin:SetSize(SIZE, SIZE)
+        pin.icon = pin:CreateTexture(nil, "ARTWORK")
+        pin.icon:SetAllPoints()
+        if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("QuestNormal") then
+            pin.icon:SetAtlas("QuestNormal")
+        else
+            pin.icon:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
+        end
+        pin:SetScript("OnEnter", OnEnter)
+        pin:SetScript("OnLeave", OnLeave)
+        if ns.LiftForOpenMap then pin:SetScript("OnShow", ns.LiftForOpenMap) end
+        pin:Hide()
+    end
+    active[pin] = true
+    return pin
+end
+
+local function Clear()
+    HBDPins:RemoveAllWorldMapIcons(REF)
+    for pin in pairs(active) do pin:Hide(); pool[#pool + 1] = pin end
+    wipe(active)
+    ns.giverCount = 0
+end
+
+local function Draw()
+    if not Enabled() then
+        if lastSig ~= "off" then Clear(); lastSig = "off" end
+        return
+    end
+    RefreshState()
+
+    local showTrivial = ShowTrivial()
+    local list, parts = {}, { tostring(showTrivial) }
+    local status = {} -- questID -> 0 hidden, 1 available, 2 trivial
+    for mapID, entries in pairs(DATA.Starts) do
+        for i = 1, #entries, 3 do
+            local id = entries[i]
+            local s = status[id]
+            if s == nil then
+                local ok, trivial = Available(id)
+                s = (ok and (trivial and 2 or 1)) or 0
+                status[id] = s
+            end
+            if s == 1 or (s == 2 and showTrivial) then
+                list[#list + 1] = { mapID, id, entries[i + 1] / 1000, entries[i + 2] / 1000, s == 2 }
+                parts[#parts + 1] = id
+            end
+        end
+    end
+    local sig = table.concat(parts, ",")
+    if sig == lastSig then return end -- nothing changed: no redraw, no flicker
+    lastSig = sig
+    Clear()
+    for _, e in ipairs(list) do
+        local pin = Acquire()
+        pin.questID, pin.trivial = e[2], e[5]
+        pin.icon:SetDesaturated(e[5])
+        if HBDPins:AddWorldMapIconMap(REF, pin, e[1], e[3], e[4], HBD_PINS_WORLDMAP_SHOW_PARENT) then
+            ns.giverCount = ns.giverCount + 1
+        end
+    end
+end
+
+local queued = false
+local function QueueDraw()
+    if queued then return end
+    queued = true
+    C_Timer.After(1, function()
+        queued = false
+        ns.Safe("quest givers", Draw)
+    end)
+end
+
+local f = CreateFrame("Frame")
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED",
+                     "PLAYER_LEVEL_UP", "MINIMAP_UPDATE_TRACKING", "SKILL_LINES_CHANGED" }) do
+    f:RegisterEvent(e)
+end
+f:SetScript("OnEvent", function() stateDirty = true; QueueDraw() end)
+
+-- Option toggled
+local lastOption
+ns.onRebuild[#ns.onRebuild + 1] = function()
+    if ns.db and ns.db.questGivers ~= lastOption then
+        lastOption = ns.db.questGivers
+        QueueDraw()
+    end
+end
+
+---------------------------------------------------------------------------
+-- NPC tooltips: quests this NPC offers you right now (Shift: objectives)
+---------------------------------------------------------------------------
+local function NPCFromGUID(guid)
+    if not guid or (ns.IsSecret and ns.IsSecret(guid)) then return end
+    local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)")
+    if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
+end
+
+local unitShift
+local function OnUnitTooltip(tooltip, data)
+    if tooltip == GameTooltip then unitShift = nil end
+    if tooltip ~= GameTooltip or not (ns.db and ns.db.tooltip) or not DATA.Givers then return end
+    local guid = data and data.guid
+    if not guid then
+        local _, unit = tooltip:GetUnit()
+        if unit and not (ns.IsSecret and ns.IsSecret(unit)) then guid = UnitGUID(unit) end
+    end
+    local list = DATA.Givers[NPCFromGUID(guid) or 0]
+    if not list then return end
+    if stateDirty or not completed then RefreshState() end
+    local showTrivial, shift = ShowTrivial(), IsShiftKeyDown()
+    unitShift = shift and true or false
+    local first = true
+    for _, id in ipairs(list) do
+        local ok, trivial = Available(id)
+        if ok and (not trivial or showTrivial) then
+            local q = DATA.Quests[id]
+            if first then tooltip:AddLine(" "); first = false end
+            local c = ns.DifficultyColor({ questID = id, level = q[2] })
+            if trivial then c = { r = 0.6, g = 0.6, b = 0.6 } end
+            tooltip:AddLine(("|TInterface\\GossipFrame\\AvailableQuestIcon:0|t [%d] %s"):format(q[2] or 0, q[1]), c.r, c.g, c.b)
+            if shift then
+                local okText, t = pcall(ObjectiveText, id)
+                if okText and t then tooltip:AddLine(t, 1, 1, 1, true)
+                elseif textError then tooltip:AddLine(textError, 1, 0.3, 0.3, true) end
+            end
+        end
+    end
+end
+
+if TooltipDataProcessor and Enum.TooltipDataType then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tt, data)
+        ns.Safe("npc tooltip", OnUnitTooltip, tt, data)
+    end)
+end
+
+-- Pressing/releasing Shift while a unit tooltip is up redraws it.
+local unitWatch = CreateFrame("Frame")
+unitWatch:SetScript("OnUpdate", function()
+    if unitShift == nil or not GameTooltip:IsShown() then unitShift = nil; return end
+    if (IsShiftKeyDown() and true or false) ~= unitShift then
+        unitShift = nil
+        if GameTooltip.RefreshData then GameTooltip:RefreshData() end
+    end
+end)

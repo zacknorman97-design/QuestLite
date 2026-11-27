@@ -1,0 +1,26 @@
+# QuestLite changelog
+
+## 1.5.7 (first public release)
+
+First release for WoW: Forever (interface 16001).
+
+- Zone-grouped quest tracker in Forever's stock style: difficulty-colored zone headers, ready-to-turn-in quests on top with a green check, party member counts, full quest tooltips
+- Quest tracker controls: click to open in the quest log and map, right-click menus for quests (untrack, focus, area, share, abandon) and zones (collapse, untrack all, abandon all)
+- Soft, rounded backgrounds (Blizzard's own tracker panel art) behind the tracker and zone headers, both adjustable
+- Zones sorted nearest first (or by level or name), with class quests and then your current zone always on top, and profession quests always at the bottom
+- Quest item buttons beside the tracker (combat-safe), Shift-right-click to share a quest
+- Quest log capacity counter, failed quest and required gold lines, too-high quests sorted last
+- Adjustable tracker: text sizes, background opacity, width and height, sorting, Ctrl-drag to move, mouse wheel scrolling
+- Objective markers on the world map and minimap, with icons by objective type and difficulty-colored levels (42+ for elite)
+- Objective areas on the world map for every active quest, and on the minimap for your focused quest
+- Auto-focus on the nearest quest
+- Quest givers on the world map for every zone (bundled quest-start table from QuestieDB, filtered to what your character can take) and quest mob icons (kill / loot) on nameplates; switched off automatically when OneForAll is found (can be turned back on)
+- Licensed GPL-3.0
+- Hold Shift while hovering a quest giver to see the quest's objectives before you pick it up (text loads on first use from the small QuestLite_Text folder)
+- Turn-in "?": one easy-to-spot marker per turn-in hub when zoomed out (with a count), switching to Blizzard-style "?" over each turn-in NPC as you zoom in; Blizzard-style "?" on the minimap; hover shows who to turn in to
+- Quest giver NPC tooltips list the quests they offer you right now; hold Shift for each quest's objectives
+- `/ql why <quest name or ID>` explains why a quest giver is or isn't shown
+- Turn-in markers (?) on the map; option to show Blizzard's own quest markers instead of hiding them
+- OpenMap support: markers and areas on the seamless map, switches in OpenMap's menu, quests on its dungeon map
+- Quest progress on mob and item tooltips (bags, loot, links), quest complete alert, optional party announcements
+- Optional auto accept and turn-in (Shift to skip)
