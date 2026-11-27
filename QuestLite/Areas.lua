@@ -47,6 +47,7 @@ function PinMethods:OnCanvasScaleChanged()
 end
 
 function PinMethods:ClearForMove()
+    self:HideHover()
     if not self.cleared then
         self:DrawNone()
         self.cleared = true
@@ -58,11 +59,42 @@ function PinMethods:QueueRefresh()
     self.settleAt = GetTime() + SETTLE
 end
 
-function PinMethods:OnUpdate()
+function PinMethods:OnUpdate(elapsed)
     if self.settleAt and GetTime() >= self.settleAt then
         self.settleAt = nil
         ns.Safe("map areas", self.Refresh, self)
     end
+    -- Hovering an area shows that quest's tooltip (checked ~20 times a second).
+    self.hoverWait = (self.hoverWait or 0) - (elapsed or 0)
+    if self.hoverWait <= 0 then
+        self.hoverWait = 0.05
+        ns.Safe("area tooltip", self.UpdateHover, self)
+    end
+end
+
+function PinMethods:HideHover()
+    if self.hoverQuest then
+        self.hoverQuest = nil
+        if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+    end
+end
+
+function PinMethods:UpdateHover()
+    if self.cleared or not self:IsVisible() or not self:IsMouseOver() then return self:HideHover() end
+    local owner = GameTooltip:GetOwner()
+    if owner and owner ~= self and GameTooltip:IsShown() then return end -- a pin or another frame has the tooltip
+    local x, y = self:GetMap():GetNormalizedCursorPosition()
+    if not x or ns.IsSecret(x) then return self:HideHover() end
+    local questID = self:UpdateMouseOverTooltip(x, y)
+    if not questID or ns.IsSecret(questID) then return self:HideHover() end
+    local q = ns.questByID[questID]
+    if not q then return self:HideHover() end
+    if questID == self.hoverQuest and owner == self and GameTooltip:IsShown() then return end
+    self.hoverQuest = questID
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT", 12, 4)
+    GameTooltip:SetText(q.tag .. q.title, 1, 0.82, 0)
+    ns.AddQuestDetails(GameTooltip, q)
+    GameTooltip:Show()
 end
 
 -- Areas only make sense at zone level: never on continent/world maps.

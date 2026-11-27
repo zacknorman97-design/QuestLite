@@ -1,6 +1,6 @@
 # QuestLite changelog
 
-## 1.5.7 (first public release)
+## 1.5.8 (first public release)
 
 First release for WoW: Forever (interface 16001).
 
@@ -17,6 +17,7 @@ First release for WoW: Forever (interface 16001).
 - Quest givers on the world map for every zone (bundled quest-start table from QuestieDB, filtered to what your character can take) and quest mob icons (kill / loot) on nameplates; switched off automatically when OneForAll is found (can be turned back on)
 - Licensed GPL-3.0
 - Hold Shift while hovering a quest giver to see the quest's objectives before you pick it up (text loads on first use from the small QuestLite_Text folder)
+- Hover a quest's shaded area on the map to see its tooltip
 - Turn-in "?": one easy-to-spot marker per turn-in hub when zoomed out (with a count), switching to Blizzard-style "?" over each turn-in NPC as you zoom in; Blizzard-style "?" on the minimap; hover shows who to turn in to
 - Quest giver NPC tooltips list the quests they offer you right now; hold Shift for each quest's objectives
 - `/ql why <quest name or ID>` explains why a quest giver is or isn't shown

@@ -28,7 +28,7 @@ It is designed to feel like part of the default UI: the tracker uses Forever's o
 ### Map
 - Objective markers that show what you need to do: skull (kill), bag (collect), gear (use/interact), scroll (explore), with the quest level underneath in its difficulty color (42+ for elite)
 - Shaded objective areas for **all** your quests, not just the tracked one
-- Click a marker to open the quest; right-click to hide or show its area
+- Click a marker to open the quest; right-click to hide or show its area. Hover a shaded area to see which quest it belongs to
 - Turn-in markers (?) for quests that are ready to hand in: one per turn-in hub when zoomed out, then a Blizzard-style "?" over each turn-in NPC as you zoom in (and on the minimap). Hover to see who to turn in to
 - Markers on the minimap too; your focused quest's marker sits on the minimap edge as a direction arrow
 - Objective area on the minimap for your nearest quest (auto-focus, never overrides a quest you focus yourself)
