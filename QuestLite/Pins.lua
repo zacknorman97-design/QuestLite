@@ -10,6 +10,19 @@ if not HBDPins then return end
 local WORLD_SIZE, MINI_SIZE = 22, 16
 local pools = { world = {}, mini = {}, plain = {}, plainMini = {}, probe = {} }
 local active = { world = {}, mini = {}, plain = {}, plainMini = {}, probe = {} }
+-- Pins are kept per key (quest, hub, NPC spot) between refreshes and only
+-- moved or restyled, never all torn down, so nothing blinks.
+local byKey = { world = {}, mini = {}, plain = {}, plainMini = {}, probe = {} }
+local used = { world = {}, mini = {}, plain = {}, plainMini = {}, probe = {} }
+local function Reuse(kind, key)
+    local pin = key and byKey[kind][key]
+    if pin then used[kind][key] = pin; return pin end
+end
+local function Keep(kind, key, pin)
+    if key then byKey[kind][key] = pin; used[kind][key] = pin end
+    active[kind][pin] = true
+    return pin
+end
 
 ---------------------------------------------------------------------------
 -- Pin frames
@@ -41,6 +54,9 @@ local function ObjectiveType(q)
     end
     return nil -- explicit: a bare fall-through returns *nothing*, which broke tostring()
 end
+
+ns.ObjectiveType = ObjectiveType
+ns.OBJECTIVE_ICONS = OBJECTIVE_ICONS
 
 local function SetIcon(tex, q)
     tex:SetTexCoord(0, 1, 0, 1)
@@ -117,7 +133,9 @@ function ns.LiftWorldPins()
     end
 end
 
-local function AcquirePin(kind)
+local function AcquirePin(kind, key)
+    local reused = Reuse(kind, key)
+    if reused then return reused end
     local pin = table.remove(pools[kind])
     if not pin then
         local size = kind == "world" and WORLD_SIZE or MINI_SIZE
@@ -153,8 +171,7 @@ local function AcquirePin(kind)
         pin:SetScript("OnEnter", PinOnEnter)
         pin:SetScript("OnLeave", PinOnLeave)
     end
-    active[kind][pin] = true
-    return pin
+    return Keep(kind, key, pin)
 end
 
 ---------------------------------------------------------------------------
@@ -184,7 +201,9 @@ local function SetTurnInAtlas(tex)
     end
 end
 
-local function AcquirePlain(kind)
+local function AcquirePlain(kind, key)
+    local reused = Reuse(kind, key)
+    if reused then return reused end
     local pin = table.remove(pools[kind])
     if not pin then
         pin = CreateFrame("Button", nil, UIParent)
@@ -198,34 +217,49 @@ local function AcquirePlain(kind)
         if kind == "plain" then pin:SetScript("OnShow", LiftForOpenMap) end
         pin:Hide()
     end
-    active[kind][pin] = true
-    return pin
+    return Keep(kind, key, pin)
 end
 
 -- An invisible marker 1% of the map to the right of a hub: its on-screen
 -- distance from the hub tells us how far the map is zoomed in.
-local function AcquireProbe()
+local function AcquireProbe(key)
+    local reused = Reuse("probe", key)
+    if reused then return reused end
     local probe = table.remove(pools.probe)
     if not probe then
         probe = CreateFrame("Frame", nil, UIParent)
         probe:SetSize(1, 1)
         probe:Hide()
     end
-    active.probe[probe] = true
-    return probe
+    return Keep("probe", key, probe)
+end
+
+local MINI_KINDS = { mini = true, plainMini = true }
+
+local function BeginPins()
+    for kind in pairs(used) do wipe(used[kind]) end
+    ns.pinCount, ns.minimapPinCount = 0, 0
+end
+
+-- Take away only the pins that weren't placed again this time.
+local function EndPins()
+    for kind, keys in pairs(byKey) do
+        for key, pin in pairs(keys) do
+            if not used[kind][key] then
+                if MINI_KINDS[kind] then HBDPins:RemoveMinimapIcon(ADDON, pin)
+                else HBDPins:RemoveWorldMapIcon(ADDON, pin) end
+                pin:Hide()
+                keys[key] = nil
+                active[kind][pin] = nil
+                pools[kind][#pools[kind] + 1] = pin
+            end
+        end
+    end
 end
 
 local function ClearPins()
-    HBDPins:RemoveAllWorldMapIcons(ADDON)
-    HBDPins:RemoveAllMinimapIcons(ADDON)
-    for kind, set in pairs(active) do
-        for pin in pairs(set) do
-            pin:Hide()
-            pools[kind][#pools[kind] + 1] = pin
-        end
-        wipe(set)
-    end
-    ns.pinCount, ns.minimapPinCount = 0, 0
+    BeginPins()
+    EndPins()
 end
 
 ---------------------------------------------------------------------------
@@ -256,7 +290,7 @@ local function Place(q, mapID, x, y)
     if q.complete then return end -- turn-ins are drawn by PlaceTurnIns
     local size = ns.db.pinSize or WORLD_SIZE
     if ns.db.pins then
-        local pin = AcquirePin("world")
+        local pin = AcquirePin("world", "q" .. q.questID)
         pin:SetSize(size, size)
         pin.questID = q.questID
         pin.turnIns = nil
@@ -276,7 +310,7 @@ local function Place(q, mapID, x, y)
         end
     end
     if ns.db.minimap then
-        local pin = AcquirePin("mini")
+        local pin = AcquirePin("mini", "q" .. q.questID)
         local mini = math.floor(size * 0.75 + 0.5)
         pin:SetSize(mini, mini)
         pin.questID = q.questID
@@ -359,10 +393,14 @@ local function PlaceTurnIns(list)
         local sx, sy = 0, 0
         for _, sp in ipairs(hub.spots) do sx, sy = sx + sp.x, sy + sp.y end
         hub.x, hub.y = sx / #hub.spots, sy / #hub.spots
+        local ids = {}
+        for _, t in ipairs(hub.turnIns) do ids[#ids + 1] = t.questID end
+        table.sort(ids)
+        local hubKey = "h" .. hub.mapID .. ":" .. table.concat(ids, ",")
         local entry = { plains = {} }
         if ns.db.pins then
             -- zoomed out: our style, one per hub
-            local pin = AcquirePin("world")
+            local pin = AcquirePin("world", hubKey)
             pin:SetSize(size, size)
             local q = ns.questByID[hub.turnIns[1].questID]
             pin.questID = q.questID
@@ -375,12 +413,12 @@ local function PlaceTurnIns(list)
                 ns.pinCount = ns.pinCount + 1
             end
             entry.pin = pin
-            local probe = AcquireProbe()
+            local probe = AcquireProbe(hubKey)
             HBDPins:AddWorldMapIconMap(ADDON, probe, hub.mapID, math.min(hub.x + 0.01, 1), hub.y, HBD_PINS_WORLDMAP_SHOW_CONTINENT)
             entry.probe = probe
             -- zoomed in: Blizzard style over each turn-in NPC
             for _, sp in ipairs(hub.spots) do
-                local plain = AcquirePlain("plain")
+                local plain = AcquirePlain("plain", ("s%d:%.3f:%.3f"):format(sp.mapID, sp.x, sp.y))
                 local ps = math.floor(size * 0.8 + 0.5)
                 plain:SetSize(ps, ps)
                 plain.questID = sp.turnIns[1].questID
@@ -391,7 +429,7 @@ local function PlaceTurnIns(list)
         end
         if ns.db.minimap then
             for _, sp in ipairs(hub.spots) do
-                local mini = AcquirePlain("plainMini")
+                local mini = AcquirePlain("plainMini", ("s%d:%.3f:%.3f"):format(sp.mapID, sp.x, sp.y))
                 local ms = math.floor(size * 0.65 + 0.5)
                 mini:SetSize(ms, ms)
                 mini.questID = sp.turnIns[1].questID
@@ -478,7 +516,7 @@ local function Refresh()
         tostring(UnitLevel and UnitLevel("player")) }
     for _, q in ipairs(found) do
         local l = loc[q.questID]
-        parts[#parts + 1] = ("%d:%.4f:%.4f:%s:%s:%s"):format(q.questID, l.x, l.y,
+        parts[#parts + 1] = ("%d:%.3f:%.3f:%s:%s:%s"):format(q.questID, l.x, l.y,
             tostring(q.complete), tostring(ObjectiveType(q)), tostring(q.level))
     end
     -- Turn-ins: every quest ready to hand in, wherever its turn-in NPC is.
@@ -498,12 +536,13 @@ local function Refresh()
     lastSig = sig
     if firstLocations and ns.RedrawTracker then ns.RedrawTracker() end -- distances now known
 
-    ClearPins()
+    BeginPins()
     for _, q in ipairs(found) do
         local l = loc[q.questID]
         Place(q, l.mapID, l.x, l.y)
     end
     PlaceTurnIns(turnIns)
+    EndPins()
 end
 
 local pending = false

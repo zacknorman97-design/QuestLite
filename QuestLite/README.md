@@ -28,7 +28,9 @@ It is designed to feel like part of the default UI: the tracker uses Forever's o
 ### Map
 - Objective markers that show what you need to do: skull (kill), bag (collect), gear (use/interact), scroll (explore), with the quest level underneath in its difficulty color (42+ for elite)
 - Shaded objective areas for **all** your quests, not just the tracked one
+- Turn map layers on and off from Blizzard's map filter menu (the spyglass at the top right of the map), including OpenMap's townsfolk
 - Click a marker to open the quest; right-click to hide or show its area. Hover a shaded area to see which quest it belongs to
+- **Party members' quests on your map.** If your party members run QuestLite too, objectives for quests they have and you don't show up as smaller pins with that player's class icon in a class-colored ring. Hover to see who has it
 - Turn-in markers (?) for quests that are ready to hand in: one per turn-in hub when zoomed out, then a Blizzard-style "?" over each turn-in NPC as you zoom in (and on the minimap). Hover to see who to turn in to
 - Markers on the minimap too; your focused quest's marker sits on the minimap edge as a direction arrow
 - Objective area on the minimap for your nearest quest (auto-focus, never overrides a quest you focus yourself)
@@ -61,7 +63,7 @@ It is designed to feel like part of the default UI: the tracker uses Forever's o
 ## Notes
 
 - **WoW: Forever only** (interface 16001).
-- **No full quest database.** Your quest markers and areas come from the game's own quest data. The exceptions are quest givers and turn-in NPCs: the game does not expose them to addons on Forever, so QuestLite bundles a small table of quest start and turn-in points (about 550 KB: roughly 4,300 quest starts and 4,800 turn-ins) generated from QuestieDB's Forever data. Objective text for Shift-hover lives in the separate `QuestLite_Text` folder, which loads only the first time you use it.
+- **No full quest database.** Your quest markers and areas come from the game's own quest data. The exceptions are quest givers and turn-in NPCs: the game does not expose them to addons on Forever, so QuestLite bundles a small table of quest start and turn-in points (about 550 KB: roughly 4,300 quest starts and 4,800 turn-ins) generated from QuestieDB's Forever data. Objective text for Shift-hover lives in the separate `QuestLite_Text` folder, which loads only the first time you use it. Townsfolk for OpenMap (trainers, bankers, innkeepers, vendors, mailboxes) live in `QuestLite_Townsfolk` (about 170 KB), which loads only when OpenMap is installed and Questie isn't.
 - **Minimap area and Blizzard's markers:** both depend on the game's `questPOI` setting, and Blizzard's world map quest markers sit right on top of QuestLite's pins. QuestLite turns `questPOI` on while the world map is closed (for the minimap area) and off while it is open, unless you turn on "Blizzard quest markers on world map". With both options off, your original setting comes back.
 - **Blizzard's tracker** is tucked away while QuestLite's is on, and stays hidden even in combat. Turn it back on from the tracker's settings menu.
 - **Quest item buttons and combat:** the game does not let addons move these buttons in combat. While any are showing, the tracker keeps its layout during combat and catches up as soon as combat ends.

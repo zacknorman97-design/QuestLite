@@ -224,10 +224,12 @@ local function Acquire()
     return pin
 end
 
+local placed = {} -- key -> pin currently on the map
 local function Clear()
     HBDPins:RemoveAllWorldMapIcons(REF)
     for pin in pairs(active) do pin:Hide(); pool[#pool + 1] = pin end
     wipe(active)
+    wipe(placed)
     ns.giverCount = 0
 end
 
@@ -259,13 +261,30 @@ local function Draw()
     local sig = table.concat(parts, ",")
     if sig == lastSig then return end -- nothing changed: no redraw, no flicker
     lastSig = sig
-    Clear()
+    -- Update in place: keep pins that are still wanted, add new ones, and
+    -- remove only the ones that went away (no full redraw, no blink).
+    local want = {}
+    ns.giverCount = 0
     for _, e in ipairs(list) do
-        local pin = Acquire()
+        local key = ("%d:%d:%.3f:%.3f"):format(e[2], e[1], e[3], e[4])
+        want[key] = true
+        local pin = placed[key]
+        if not pin then
+            pin = Acquire()
+            placed[key] = pin
+            HBDPins:AddWorldMapIconMap(REF, pin, e[1], e[3], e[4], HBD_PINS_WORLDMAP_SHOW_PARENT)
+        end
         pin.questID, pin.trivial = e[2], e[5]
         pin.icon:SetDesaturated(e[5])
-        if HBDPins:AddWorldMapIconMap(REF, pin, e[1], e[3], e[4], HBD_PINS_WORLDMAP_SHOW_PARENT) then
-            ns.giverCount = ns.giverCount + 1
+        ns.giverCount = ns.giverCount + 1
+    end
+    for key, pin in pairs(placed) do
+        if not want[key] then
+            HBDPins:RemoveWorldMapIcon(REF, pin)
+            pin:Hide()
+            active[pin] = nil
+            pool[#pool + 1] = pin
+            placed[key] = nil
         end
     end
 end

@@ -32,6 +32,8 @@ ns.OPTIONS = {
     { key = "questMobs",   label = "Quest mob icons (nameplates)", default = true, section = "Map", ofa = true },
     { key = "tooltip",    label = "Quest progress on tooltips",  default = true,  section = "Questing" },
     { key = "sound",      label = "Quest complete alert",    default = true,  section = "Questing" },
+    { key = "townsfolk",        label = "Trainers, bankers and other townsfolk on OpenMap (needs /reload)", default = true, section = "Map" },
+    { key = "partyQuests",      label = "Party members' quests on map (they need QuestLite too)", default = true, section = "Party" },
     { key = "announceProgress", label = "Announce every step", default = false, section = "Party" },
     { key = "announceObjDone",  label = "Announce finished objectives",             default = true, section = "Party" },
     { key = "announceComplete", label = "Announce completed quests",                default = false, section = "Party" },
@@ -450,8 +452,11 @@ end
 ---------------------------------------------------------------------------
 local function Debug()
     local P = ns.Print
-    P(("build %s, project %s, quests cached %d"):format(
+    P(("QuestLite %s | build %s, project %s, quests cached %d"):format(
+        tostring((C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(ADDON, "Version")),
         tostring(select(4, GetBuildInfo())), tostring(WOW_PROJECT_ID), #ns.quests))
+    if ns.PartyDebug then for _, line in ipairs(ns.PartyDebug()) do P(line) end end
+    if ns.townsfolk then P("OpenMap townsfolk: " .. ns.townsfolk) end
     P(("pins: world %d, minimap %d | areas %s | HereBeDragons %s | OpenMap %s"):format(
         ns.pinCount or 0, ns.minimapPinCount or 0,
         ns.areasActive and ("on (" .. (ns.areaCount or 0) .. " drawn)") or "|cffff4444not hooked|r",
@@ -549,7 +554,7 @@ for event in pairs(handlers) do f:RegisterEvent(event) end
 local SLASH_KEYS = {
     tracker = "tracker", givers = "questGivers", turnins = "turnInPins", blizzmarkers = "blizzMarkers", mobs = "questMobs", focus = "autoFocus", minimaparea = "minimapArea", pins = "pins", areas = "areas", minimap = "minimap", button = "button",
     dungeon = "dungeon", tooltip = "tooltip", sound = "sound",
-    announce = "announceProgress", announcedone = "announceObjDone", announcequest = "announceComplete",
+    announce = "announceProgress", announcedone = "announceObjDone", announcequest = "announceComplete", party = "partyQuests",
     accept = "autoAccept", turnin = "autoTurnIn",
 }
 

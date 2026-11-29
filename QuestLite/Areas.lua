@@ -153,7 +153,11 @@ function PinMethods:Refresh(force)
     -- points it at the viewed map (SyncQuestSystemWithCurrentMap) and then
     -- refreshes it; with questPOI off that may never happen for other zones,
     -- so do the same here before drawing.
-    if C_QuestLog.SetMapForQuestPOIs then
+    -- Only when the map or the quest list changed: this makes the game send
+    -- another round of quest updates, which used to wake everything up again.
+    local poiKey = self.mapID .. "|" .. #ns.quests
+    if C_QuestLog.SetMapForQuestPOIs and poiKey ~= self.poiKey then
+        self.poiKey = poiKey
         pcall(C_QuestLog.SetMapForQuestPOIs, self.mapID)
         if QuestMapUpdateAllQuests then pcall(QuestMapUpdateAllQuests) end
     end
@@ -214,7 +218,13 @@ local function Setup()
     local OM = OpenMapAPI
     if OM and OM.major == 1 and OM.RegisterCallback then
         local listener = {}
+        -- Panning just moves the areas along with the map; only a zoom
+        -- change needs them cleared and redrawn.
+        local lastZoom
         OM.RegisterCallback(listener, "OpenMap_ViewChanged", function()
+            local zoom = OM.GetView and select(3, OM.GetView())
+            if zoom and lastZoom and math.abs(zoom - lastZoom) < 0.001 then return end
+            lastZoom = zoom
             if provider.pin then provider.pin:ClearForMove() end
         end)
         OM.RegisterCallback(listener, "OpenMap_StitchedChanged", function()

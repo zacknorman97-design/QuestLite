@@ -100,3 +100,86 @@ end
 ns.onLoaded[#ns.onLoaded + 1] = function(name)
     if name == ADDON or name == "OpenMap" then Setup() end
 end
+
+---------------------------------------------------------------------------
+-- D. Townsfolk for OpenMap (class trainers, bankers, innkeepers, vendors,
+-- mailboxes, spirit healers, rares). OpenMap reads these from Questie's
+-- database; without Questie it has none. QuestLite hands it a small table
+-- (the QuestLite_Townsfolk folder, loaded only when OpenMap is installed and
+-- Questie isn't) through OpenMap's own provider hook.
+---------------------------------------------------------------------------
+local TF_FLAGS = { VENDOR = 4, TRAINER = 16, INNKEEPER = 128, BANKER = 256, AUCTIONEER = 4096, STABLEMASTER = 8192, REPAIR = 16384 }
+local TF_FIELDS = { name = 1, subName = 2, minLevel = 3, maxLevel = 4, rank = 5, npcFlags = 6, friendlyToFaction = 7, spawns = 8 }
+
+local function IsLoaded(name)
+    local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+    return f and f(name)
+end
+
+local function RegisterTownsfolk()
+    local OM = OpenMapAPI
+    if not (OM and type(OM.RegisterTownsfolkProvider) == "function") then return end
+    if IsLoaded("Questie") or _G.QuestieLoader then ns.townsfolk = "Questie's (installed)"; return end
+    if QuestLiteDB and QuestLiteDB.townsfolk == false then ns.townsfolk = "off"; return end
+    if not QuestLiteTownsfolk then
+        local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+        local ok, loaded, reason = pcall(load, "QuestLite_Townsfolk")
+        if not (ok and (loaded or QuestLiteTownsfolk)) then
+            ns.townsfolk = "|cffff4444QuestLite_Townsfolk didn't load (" .. tostring(ok and reason or loaded) .. ")|r"
+            return
+        end
+    end
+    local T = QuestLiteTownsfolk
+    if not T then return end
+
+    local cache = {}
+    local function Spawns(key, str)
+        local c = cache[key]
+        if c then return c end
+        c = {}
+        for area, pts in str:gmatch("(%d+):([^|]+)") do
+            local list = {}
+            for x, y in pts:gmatch("([%d%.]+),([%d%.]+)") do list[#list + 1] = { tonumber(x), tonumber(y) } end
+            c[tonumber(area)] = list
+        end
+        cache[key] = c
+        return c
+    end
+
+    local pointers = {}
+    for id in pairs(T.npcs) do pointers[id] = true end
+    local db = {
+        NPCPointers = pointers,
+        npcFlags = TF_FLAGS,
+        QueryNPCSingle = function(id, field)
+            local n = T.npcs[id]
+            local i = n and TF_FIELDS[field]
+            if not i then return end
+            if i == 8 then return Spawns("n" .. id, n[8]) end
+            return n[i]
+        end,
+        QueryObjectSingle = function(id, field)
+            local s = field == "spawns" and T.objects[id]
+            return s and Spawns("o" .. id, s) or nil
+        end,
+    }
+    local zones = { GetUiMapIdByAreaId = function(_, area) return T.zones[area] end }
+    local ok, err = pcall(OM.RegisterTownsfolkProvider, ADDON, {
+        db = db, zones = zones,
+        mailboxes = function() return T.mailboxes end,
+    })
+    local count = 0
+    for _ in pairs(pointers) do count = count + 1 end
+    ns.townsfolk = ok and ("QuestLite's (" .. count .. " NPCs)") or ("|cffff4444failed: " .. tostring(err) .. "|r")
+end
+
+-- OpenMap loads before QuestLite (optional dependency). Hand the data over as
+-- soon as QuestLite's saved settings are in (ADDON_LOADED), which is still
+-- before OpenMap first builds its map at login.
+local tfFrame = CreateFrame("Frame")
+tfFrame:RegisterEvent("ADDON_LOADED")
+tfFrame:SetScript("OnEvent", function(self, _, name)
+    if name ~= ADDON then return end
+    self:UnregisterEvent("ADDON_LOADED")
+    ns.Safe("OpenMap townsfolk", RegisterTownsfolk)
+end)
