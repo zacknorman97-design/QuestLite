@@ -1,6 +1,21 @@
 # QuestLite changelog
 
-## 1.5.9 (first public release)
+## 1.6.1
+
+- Quest links from Questie users, like "[[11] Making Repairs (91316)]", now show as normal clickable quest links in chat, colored by difficulty
+- Fixed Blizzard's quest tracker popping back up after zoning, loading screens and layout changes
+
+## 1.6.0
+
+- Party members' quests on your map: objectives for quests they have and you don't show as smaller pins with that player's class icon, on the world map and minimap (they need QuestLite too)
+- OpenMap: class trainers, bankers, innkeepers, vendors, mailboxes and more on OpenMap's world map without Questie installed (the new QuestLite_Townsfolk folder, loaded only when OpenMap is installed)
+- QuestLite's map switches (objectives, areas, quest givers, turn-ins, party quests) and OpenMap's townsfolk kinds in Blizzard's map filter menu (the spyglass button)
+- Steadier map: pins and quest givers now update only what changed instead of redrawing everything, and shaded areas no longer redraw while you pan the map
+- OpenMap's townsfolk and the minimap's tracking now stay in step both ways: turning Bankers (or innkeepers, mailboxes, repair, auctioneers, stable masters, class or profession trainers) on or off in one turns it on or off in the other
+- `/ql debug` now shows your QuestLite version, party sync status (quests sent and received from each party member) and OpenMap townsfolk status
+
+## 1.5.8 (first public release)
+
 
 First release for WoW: Forever (interface 16001).
 
@@ -17,10 +32,6 @@ First release for WoW: Forever (interface 16001).
 - Quest givers on the world map for every zone (bundled quest-start table from QuestieDB, filtered to what your character can take) and quest mob icons (kill / loot) on nameplates; switched off automatically when OneForAll is found (can be turned back on)
 - Licensed GPL-3.0
 - Hold Shift while hovering a quest giver to see the quest's objectives before you pick it up (text loads on first use from the small QuestLite_Text folder)
-- QuestLite's map switches (objectives, areas, quest givers, turn-ins, party quests) and OpenMap's townsfolk kinds in Blizzard's map filter menu (the spyglass button)
-- OpenMap: class trainers, bankers, innkeepers, vendors, mailboxes and more on OpenMap's world map without Questie installed (the new QuestLite_Townsfolk folder, loaded only when OpenMap is installed)
-- Steadier map: pins and quest givers now update only what changed instead of redrawing everything, and shaded areas no longer redraw while you pan the map
-- Party members' quests on your map: objectives for quests they have and you don't show as smaller pins with that player's class icon, on the world map and minimap (they need QuestLite too)
 - Hover a quest's shaded area on the map to see its tooltip
 - Turn-in "?": one easy-to-spot marker per turn-in hub when zoomed out (with a count), switching to Blizzard-style "?" over each turn-in NPC as you zoom in; Blizzard-style "?" on the minimap; hover shows who to turn in to
 - Quest giver NPC tooltips list the quests they offer you right now; hold Shift for each quest's objectives

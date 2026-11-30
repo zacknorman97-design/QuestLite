@@ -2,7 +2,7 @@
 ## Title: QuestLite
 ## Notes: Lightweight quest helpers for WoW: Forever. Zone-grouped quest tracker, map pins, objective areas, tooltip objectives, completion alerts, OpenMap integration.
 ## Author: Zac
-## Version: 1.5.9
+## Version: 1.6.1
 ## OptionalDeps: OpenMap, OneForAll, HereBeDragons
 ## SavedVariables: QuestLiteDB
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
@@ -29,3 +29,4 @@ Announce.lua
 PartyQuests.lua
 OpenMap.lua
 MapMenu.lua
+ChatLinks.lua

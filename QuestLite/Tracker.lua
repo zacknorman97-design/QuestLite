@@ -878,15 +878,22 @@ local holder = CreateFrame("Frame", nil, UIParent)
 holder:Hide()
 local originalParent
 
+local hooked = false
+local function WantHidden() return ns.db and ns.db.tracker and ns.db.hideBlizzTracker end
+
 local function ApplyBlizzard()
     local frame = ObjectiveTrackerFrame
     if not frame then return end
+    local hide = WantHidden()
+    -- See-through right away, even in combat (allowed there), so it never flashes up.
+    frame:SetAlpha(hide and 0 or 1)
     if InCombatLockdown() then pendingBlizz = true; return end
     pendingBlizz = false
-    local hide = ns.db.tracker and ns.db.hideBlizzTracker
     if hide then
         if frame:GetParent() ~= holder then
-            originalParent = originalParent or frame:GetParent() or UIParent
+            local p = frame:GetParent()
+            if p and p ~= holder then originalParent = p end
+            originalParent = originalParent or UIParent
             frame:SetParent(holder)
         end
     elseif originalParent and frame:GetParent() == holder then
@@ -895,8 +902,31 @@ local function ApplyBlizzard()
     end
 end
 
+-- Blizzard's tracker is a "managed" frame: the game's layout code moves it
+-- back onto the screen (SetParent/Show) on zoning, loading screens and layout
+-- changes, which used to bring it back. Catch that and put it away again.
+local function HookBlizzard()
+    local frame = ObjectiveTrackerFrame
+    if hooked or not frame then return end
+    hooked = true
+    local function Recheck()
+        if not WantHidden() then return end
+        frame:SetAlpha(0)
+        if frame:GetParent() ~= holder then
+            if InCombatLockdown() then pendingBlizz = true
+            else C_Timer.After(0, function() ns.Safe("hide Blizzard tracker", ApplyBlizzard) end) end
+        end
+    end
+    hooksecurefunc(frame, "SetParent", Recheck)
+    hooksecurefunc(frame, "Show", Recheck)
+    hooksecurefunc(frame, "SetAlpha", function(_, a)
+        if a and a > 0 and WantHidden() then frame:SetAlpha(0) end
+    end)
+end
+
 local combat = CreateFrame("Frame")
 combat:RegisterEvent("PLAYER_REGEN_ENABLED")
+combat:RegisterEvent("PLAYER_ENTERING_WORLD")    -- loading screens re-show Blizzard's tracker
 combat:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 combat:RegisterEvent("GROUP_ROSTER_UPDATE")      -- someone joined/left
 combat:RegisterEvent("UNIT_QUEST_LOG_CHANGED")   -- a party member picked up/dropped a quest
@@ -907,7 +937,7 @@ local function QueueRedraw()
     C_Timer.After(0.3, function() redrawQueued = false; Redraw() end)
 end
 combat:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_REGEN_ENABLED" and pendingBlizz then ApplyBlizzard() end
+    if (event == "PLAYER_REGEN_ENABLED" and pendingBlizz) or event == "PLAYER_ENTERING_WORLD" then ApplyBlizzard() end
     if event == "PLAYER_REGEN_ENABLED" and tracker and tracker.deferred then Redraw() end
     if event ~= "PLAYER_REGEN_ENABLED" then QueueRedraw() end
 end)
@@ -919,5 +949,6 @@ ns.onRebuild[#ns.onRebuild + 1] = function()
     if not ns.db then return end
     if ns.db.tracker and not tracker then Create() end
     Redraw()
+    HookBlizzard()
     ApplyBlizzard()
 end

@@ -33,6 +33,7 @@ ns.OPTIONS = {
     { key = "tooltip",    label = "Quest progress on tooltips",  default = true,  section = "Questing" },
     { key = "sound",      label = "Quest complete alert",    default = true,  section = "Questing" },
     { key = "townsfolk",        label = "Trainers, bankers and other townsfolk on OpenMap (needs /reload)", default = true, section = "Map" },
+    { key = "chatLinks",        label = "Readable quest links from Questie users in chat", default = true, section = "Questing" },
     { key = "partyQuests",      label = "Party members' quests on map (they need QuestLite too)", default = true, section = "Party" },
     { key = "announceProgress", label = "Announce every step", default = false, section = "Party" },
     { key = "announceObjDone",  label = "Announce finished objectives",             default = true, section = "Party" },
@@ -554,7 +555,7 @@ for event in pairs(handlers) do f:RegisterEvent(event) end
 local SLASH_KEYS = {
     tracker = "tracker", givers = "questGivers", turnins = "turnInPins", blizzmarkers = "blizzMarkers", mobs = "questMobs", focus = "autoFocus", minimaparea = "minimapArea", pins = "pins", areas = "areas", minimap = "minimap", button = "button",
     dungeon = "dungeon", tooltip = "tooltip", sound = "sound",
-    announce = "announceProgress", announcedone = "announceObjDone", announcequest = "announceComplete", party = "partyQuests",
+    announce = "announceProgress", announcedone = "announceObjDone", announcequest = "announceComplete", party = "partyQuests", links = "chatLinks",
     accept = "autoAccept", turnin = "autoTurnIn",
 }
 
