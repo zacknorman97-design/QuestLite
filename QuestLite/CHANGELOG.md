@@ -4,6 +4,7 @@
 
 - Quest links from Questie users, like "[[11] Making Repairs (91316)]", now show as normal clickable quest links in chat, colored by difficulty
 - Fixed Blizzard's quest tracker popping back up after zoning, loading screens and layout changes
+- Quest link tooltips show where you stand with that quest: You have completed this quest (green), In your quest log (blue), Available to pick up (yellow), Available but low level (grey), or Not available with the reason, like: requires "Raising Spirits" first (red)
 
 ## 1.6.0
 

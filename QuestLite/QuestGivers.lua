@@ -70,29 +70,35 @@ local function Trivial(id, level)
     return level and level > 0 and level < player.greyBelow or false
 end
 
--- returns available, trivial, reason (why it's hidden)
+local function QName(id)
+    local t = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)
+    if not t or t == "" or (ns.IsSecret and ns.IsSecret(t)) then t = DATA.Quests[id] and DATA.Quests[id][1] end
+    return t and ('"' .. t .. '"') or ("quest " .. id)
+end
+
+-- returns available, trivial, reason (why it's hidden, in plain words)
 local function Available(id)
     local q = DATA.Quests[id]
-    if not q then return false, false, "not in bundled data" end
+    if not q then return false, false, "not in QuestLite's data" end
     local _, level, minLevel, races, classes, preGroup, preSingle, exclusive, skill, maxLevel, faction, repeatable = unpack(q, 1, 12)
     if OnQuest(id) then return false, false, "already in your quest log" end
     if Done(id) and not repeatable then return false, false, "already completed" end
-    if player.level < (minLevel or 0) then return false, false, "needs level " .. minLevel end
-    if maxLevel and player.level > maxLevel then return false, false, "max level " .. maxLevel end
-    if races and not Has(races, player.race) then return false, false, "race " .. tostring(player.race) .. " not in " .. table.concat(races, ",") end
-    if classes and not Has(classes, player.class) then return false, false, "class " .. tostring(player.class) .. " not in " .. table.concat(classes, ",") end
+    if player.level < (minLevel or 0) then return false, false, "requires level " .. minLevel end
+    if maxLevel and player.level > maxLevel then return false, false, "only up to level " .. maxLevel end
+    if races and not Has(races, player.race) then return false, false, "not for your race" end
+    if classes and not Has(classes, player.class) then return false, false, "not for your class" end
     if faction and player.faction and faction ~= player.faction then return false, false, "other faction" end
-    if preGroup then for _, p in ipairs(preGroup) do if not Done(p) then return false, false, "needs quest " .. p .. " done" end end end
+    if preGroup then for _, p in ipairs(preGroup) do if not Done(p) then return false, false, "requires " .. QName(p) .. " first" end end end
     if preSingle then
         local any = false
         for _, p in ipairs(preSingle) do if Done(p) then any = true break end end
-        if not any then return false, false, "needs one of " .. table.concat(preSingle, ",") .. " done" end
+        if not any then return false, false, "requires " .. QName(preSingle[1]) .. " first" end
     end
     if exclusive then for _, e in ipairs(exclusive) do
-        if Done(e) then return false, false, "later/exclusive quest " .. e .. " done" end
-        if OnQuest(e) then return false, false, "later/exclusive quest " .. e .. " in your log" end
+        if Done(e) then return false, false, "not available after " .. QName(e) end
+        if OnQuest(e) then return false, false, QName(e) .. " is in your quest log" end
     end end
-    if skill and (player.skills[skill[1]] or -1) < (skill[2] or 0) then return false, false, "needs skill " .. skill[1] .. " " .. (skill[2] or 0) end
+    if skill and (player.skills[skill[1]] or -1) < (skill[2] or 0) then return false, false, "requires a profession (skill " .. (skill[2] or 0) .. ")" end
     return true, Trivial(id, level)
 end
 
@@ -371,3 +377,42 @@ unitWatch:SetScript("OnUpdate", function()
         if GameTooltip.RefreshData then GameTooltip:RefreshData() end
     end
 end)
+
+---------------------------------------------------------------------------
+-- Quest link tooltips: is this quest done, available, or not for you yet?
+---------------------------------------------------------------------------
+local STATUS_COLOR = {
+    done = { 0.25, 1, 0.25 }, active = { 0.4, 0.75, 1 }, available = { 1, 0.82, 0 },
+    trivial = { 0.6, 0.6, 0.6 }, unavailable = { 1, 0.25, 0.25 },
+}
+
+function ns.QuestStatus(id)
+    if stateDirty or not completed then RefreshState() end
+    local q = DATA.Quests[id]
+    local repeatable = q and q[12]
+    if Done(id) and not repeatable then return "done", "You have completed this quest" end
+    if OnQuest(id) then return "active", "In your quest log" end
+    if not q then return end -- not in the data: no guess
+    local ok, trivial, reason = Available(id)
+    if ok then
+        if trivial then return "trivial", "Available (low level)" end
+        return "available", "Available to pick up"
+    end
+    return "unavailable", "Not available: " .. (reason or "unknown")
+end
+
+local function AddStatus(tooltip, data)
+    if not (ns.db and ns.db.tooltip) then return end
+    local id = data and data.id
+    if type(id) ~= "number" or (ns.IsSecret and ns.IsSecret(id)) then return end
+    local state, text = ns.QuestStatus(id)
+    if not state then return end
+    local c = STATUS_COLOR[state]
+    tooltip:AddLine(text, c[1], c[2], c[3], true)
+end
+
+if TooltipDataProcessor and Enum.TooltipDataType and Enum.TooltipDataType.Quest then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Quest, function(tt, data)
+        ns.Safe("quest link tooltip", AddStatus, tt, data)
+    end)
+end
