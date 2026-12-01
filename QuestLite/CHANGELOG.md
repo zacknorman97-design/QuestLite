@@ -1,5 +1,13 @@
 # QuestLite changelog
 
+## 1.6.4
+
+- Fixed quest item buttons next to the tracker not using the item when clicked
+
+## 1.6.3
+
+- Fixed quest areas disappearing on OpenMap's stitched map at mid zoom, when it shows the whole continent: each zone's areas now draw in that zone's spot on the continent
+
 ## 1.6.2
 
 - Quest link tooltips show where you stand with that quest: You have completed this quest (green), In your quest log (blue), Available to pick up (yellow), Available but low level (grey), or Not available with the reason, like: requires "Raising Spirits" first (red)

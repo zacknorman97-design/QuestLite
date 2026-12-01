@@ -5,4 +5,10 @@
 			<OnUpdate method="OnUpdate"/>
 		</Scripts>
 	</QuestPOIFrame>
+	<!-- one zone's areas placed inside a continent map (OpenMap's stitched view) -->
+	<QuestPOIFrame name="QuestLiteAreaZonePinTemplate" mixin="QuestLiteAreaPinMixin" virtual="true">
+		<Scripts>
+			<OnLoad method="OnLoad"/>
+		</Scripts>
+	</QuestPOIFrame>
 </Ui>

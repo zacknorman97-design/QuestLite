@@ -48,7 +48,10 @@ local function Create(i)
     local b = CreateFrame("Button", "QuestLiteItemButton" .. i, UIParent, "SecureActionButtonTemplate")
     b:SetSize(SIZE, SIZE)
     b:SetFrameStrata("MEDIUM")
-    b:RegisterForClicks("AnyUp")
+    -- Both up and down: the game only fires a secure button on the press
+    -- direction set by "ActionButtonUseKeyDown" (on by default), so a button
+    -- registered for "up" alone never does anything.
+    b:RegisterForClicks("AnyUp", "AnyDown")
     b:SetAttribute("type", "item")
     b:SetAttribute("shift-type1", "") -- Shift-click links the item instead of using it
 
@@ -78,8 +81,8 @@ local function Create(i)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    b:HookScript("OnClick", function(self)
-        if IsShiftKeyDown() and self.link then InsertLink(self.link) end
+    b:HookScript("OnClick", function(self, _, down)
+        if not down and IsShiftKeyDown() and self.link then InsertLink(self.link) end
     end)
     b:SetScript("OnUpdate", OnUpdate)
     b:Hide()
@@ -105,7 +108,9 @@ function ns.LayoutItemButtons(list, tracker)
                 local b = buttons[n] or Create(n)
                 buttons[n] = b
                 b.questLogIndex, b.link = index, link
-                b:SetAttribute("item", link)
+                -- "item:12345" is the form the secure "use item" action reliably understands
+                local itemID = link:match("item:(%d+)")
+                b:SetAttribute("item", itemID and ("item:" .. itemID) or link)
                 b.icon:SetTexture(item)
                 b.count:SetText((charges and charges > 1) and charges or "")
                 b:ClearAllPoints()

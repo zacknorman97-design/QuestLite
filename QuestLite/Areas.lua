@@ -9,7 +9,8 @@
 -- zooming we do nothing and redraw once when the zoom settles.
 
 local ADDON, ns = ...
-local TEMPLATE = "QuestLiteAreaPinTemplate" -- defined in Areas.xml
+local TEMPLATE = "QuestLiteAreaPinTemplate"          -- defined in Areas.xml
+local ZONE_TEMPLATE = "QuestLiteAreaZonePinTemplate" -- one zone's areas inside a continent map
 local SETTLE = 0.15                         -- seconds after the last zoom/pan step
 
 local PinMethods = {}
@@ -27,29 +28,51 @@ function PinMethods:OnLoad()
     if self.UseFrameLevelType then self:UseFrameLevelType("PIN_FRAME_LEVEL_QUEST_BLOB") end
 end
 
-function PinMethods:OnAcquired()
+-- The main pin covers the whole map. Zone pins (continent view) cover just
+-- their zone's rectangle on the continent: rect = { minX, maxX, minY, maxY }.
+function PinMethods:OnAcquired(zoneID, rect)
     self:OnLoad()
-    self:SetPosition(0.5, 0.5)
+    self.zoneID, self.zoneRect = zoneID, rect
+    if rect then
+        self:SetPosition((rect[1] + rect[2]) / 2, (rect[3] + rect[4]) / 2)
+    else
+        self:SetPosition(0.5, 0.5)
+    end
     self:OnCanvasSizeChanged()
 end
 
 function PinMethods:OnCanvasSizeChanged()
     ns.Safe("map areas", function()
         local map = self:GetMap()
-        self:SetSize(map:DenormalizeHorizontalSize(1.0), map:DenormalizeVerticalSize(1.0))
+        local r = self.zoneRect
+        local w, h = r and (r[2] - r[1]) or 1, r and (r[4] - r[3]) or 1
+        self:SetSize(map:DenormalizeHorizontalSize(w), map:DenormalizeVerticalSize(h))
     end)
 end
 
 -- Every zoom step: clear the areas right away (so nothing slides across the
 -- map), then redraw once zooming has stopped for SETTLE seconds.
+-- (Zone pins are looked after by the main pin.)
 function PinMethods:OnCanvasScaleChanged()
+    if self.zoneRect then return end
     ns.Safe("map areas", self.ClearForMove, self)
+end
+
+function PinMethods:ReleaseZonePins()
+    if not self.zonePins then return end
+    local map = self:GetMap()
+    for _, zp in ipairs(self.zonePins) do
+        zp:DrawNone()
+        map:RemovePin(zp)
+    end
+    wipe(self.zonePins)
 end
 
 function PinMethods:ClearForMove()
     self:HideHover()
     if not self.cleared then
         self:DrawNone()
+        self:ReleaseZonePins()
         self.cleared = true
     end
     self:QueueRefresh()
@@ -85,7 +108,18 @@ function PinMethods:UpdateHover()
     if owner and owner ~= self and GameTooltip:IsShown() then return end -- a pin or another frame has the tooltip
     local x, y = self:GetMap():GetNormalizedCursorPosition()
     if not x or ns.IsSecret(x) then return self:HideHover() end
-    local questID = self:UpdateMouseOverTooltip(x, y)
+    local questID
+    if self.zonePins and #self.zonePins > 0 then
+        for _, zp in ipairs(self.zonePins) do
+            local r = zp.zoneRect
+            if x >= r[1] and x <= r[2] and y >= r[3] and y <= r[4] then
+                questID = zp:UpdateMouseOverTooltip((x - r[1]) / (r[2] - r[1]), (y - r[3]) / (r[4] - r[3]))
+                if questID then break end
+            end
+        end
+    else
+        questID = self:UpdateMouseOverTooltip(x, y)
+    end
     if not questID or ns.IsSecret(questID) then return self:HideHover() end
     local q = ns.questByID[questID]
     if not q then return self:HideHover() end
@@ -119,6 +153,7 @@ function PinMethods:OnMapChanged()
     local mapID = self:GetMap():GetMapID()
     local info = mapID and C_Map.GetMapInfo(mapID)
     self.mapAllowsAreas = info ~= nil and ZONE_LEVEL[info.mapType] == true
+    self.isContinent = info ~= nil and Enum.UIMapType and info.mapType == Enum.UIMapType.Continent
     self.mapID = mapID
     self:Refresh(true)
 end
@@ -139,16 +174,59 @@ local function Signature(mapID)
 end
 
 -- force: redraw even if nothing changed (after a zoom/pan cleared the areas)
+local function Stitched()
+    local OM = OpenMapAPI
+    return OM and OM.IsStitched and OM.IsStitched() and true or false
+end
+
+-- OpenMap's stitched view often reports the whole continent at mid zoom.
+-- Then each zone's areas are drawn in that zone's own spot on the continent.
+function PinMethods:DrawContinent()
+    local byZone, order = {}, {}
+    for _, q in ipairs(ns.quests) do
+        local l = ns.questLoc and ns.questLoc[q.questID]
+        if l and not q.complete and ns.IsAreaShown(q.questID) then
+            if not byZone[l.mapID] then byZone[l.mapID] = {}; order[#order + 1] = l.mapID end
+            table.insert(byZone[l.mapID], q.questID)
+        end
+    end
+    self.zonePins = self.zonePins or {}
+    local map = self:GetMap()
+    local n = 0
+    for _, zoneID in ipairs(order) do
+        local minX, maxX, minY, maxY = C_Map.GetMapRectOnMap(zoneID, self.mapID)
+        if minX and maxX and maxX > minX and maxY > minY then
+            if C_QuestLog.SetMapForQuestPOIs then
+                pcall(C_QuestLog.SetMapForQuestPOIs, zoneID)
+                if QuestMapUpdateAllQuests then pcall(QuestMapUpdateAllQuests) end
+            end
+            local zp = map:AcquirePin(ZONE_TEMPLATE, zoneID, { minX, maxX, minY, maxY })
+            zp:SetMapID(zoneID)
+            for _, id in ipairs(byZone[zoneID]) do
+                zp:DrawBlob(id, true)
+                n = n + 1
+            end
+            self.zonePins[#self.zonePins + 1] = zp
+        end
+    end
+    self.poiKey = nil -- the game's area data now points at the last zone drawn
+    ns.areaCount = n
+end
+
 function PinMethods:Refresh(force)
     self.settleAt = nil
-    local visible = self.mapAllowsAreas and self.mapID and ns.db and ns.db.areas and not ZoomedTooFar()
-    local sig = visible and Signature(self.mapID) or "none"
+    if self.zoneRect then return end -- zone pins are drawn by the main pin
+    local continent = self.isContinent and Stitched()
+    local visible = (self.mapAllowsAreas or continent) and self.mapID and ns.db and ns.db.areas and not ZoomedTooFar()
+    local sig = visible and ((continent and "C" or "Z") .. Signature(self.mapID)) or "none"
     if not force and not self.cleared and sig == self.lastSig then return end
     self.cleared = nil
     self.lastSig = sig
     self:DrawNone()
+    self:ReleaseZonePins()
     ns.areaCount = 0
     if not visible then return end
+    if continent then return self:DrawContinent() end
     -- The game builds area data for one map at a time. Blizzard's quest log
     -- points it at the viewed map (SyncQuestSystemWithCurrentMap) and then
     -- refreshes it; with questPOI off that may never happen for other zones,
@@ -207,7 +285,10 @@ local function Setup()
     end
 
     function provider:RemoveAllData()
-        if self.pin then ns.Safe("map areas", self.pin.DrawNone, self.pin) end
+        if self.pin then
+            ns.Safe("map areas", self.pin.DrawNone, self.pin)
+            ns.Safe("map areas", self.pin.ReleaseZonePins, self.pin)
+        end
     end
 
     WorldMapFrame:AddDataProvider(provider)
