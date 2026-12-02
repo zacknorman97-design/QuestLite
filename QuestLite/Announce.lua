@@ -51,9 +51,14 @@ local function Check()
         for _, q in ipairs(ns.quests) do
             local before = last[q.questID]
             if before then -- skip quests we just picked up
+                -- Finishing the last objective finishes the quest: say only "complete!"
+                -- (when that's on) instead of both lines.
+                local allDone = #q.objectives > 0
+                for _, o in ipairs(q.objectives) do if not o.finished then allDone = false break end end
+                local quiet = db.announceComplete and (allDone or q.complete)
                 for i, o in ipairs(q.objectives) do
                     local was, is = before[i] or 0, now[q.questID][i] or 0
-                    if is > was and o.text then
+                    if is > was and o.text and not quiet then
                         if o.finished and (db.announceObjDone or db.announceProgress) then
                             Say(o.text .. " (" .. q.title .. ") - done")
                         elseif db.announceProgress then

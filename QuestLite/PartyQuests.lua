@@ -9,6 +9,9 @@
 --   S<seq>                     start of a snapshot
 --   D<seq>:id,map,x,y,t;...    entries (x, y in 0..1000; t = m/i/o/e/c, c = ready to turn in)
 --   E<seq>                     end of snapshot
+--   S<seq>:<CLASS>:<token>     (the token lets us ignore our own messages)
+--   O<id>:+text~-text^<id>:... objective progress (+ done, - not yet), several
+--                              quests per message; only quests whose progress changed
 
 local ADDON, ns = ...
 local HBDPins = LibStub and LibStub("HereBeDragons-Pins-2.0", true)
@@ -36,13 +39,56 @@ local function Channel()
     return "PARTY"
 end
 
-local function Send(msg)
+-- The game allows an addon only a small burst of messages, then about one a
+-- second. Everything goes through this queue: a short burst, then paced, and
+-- a throttled message waits and is tried again instead of being lost.
+local R_ENUM = Enum and Enum.SendAddonMessageResult
+local THROTTLED = {
+    [(R_ENUM and R_ENUM.AddonMessageThrottle) or 3] = true,
+    [(R_ENUM and R_ENUM.ChannelThrottle) or 8] = true,
+}
+local outbox, pumping, burst = {}, false, 0
+stats.throttled = 0
+
+local function Pump()
+    local msg = outbox[1]
+    if not msg then pumping = false; burst = 0; return end
+    if not InParty() then wipe(outbox); pumping = false; return end
     local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, Channel())
-    -- Newer clients return a result code; 0 (or true/nil on older ones) means it went out.
+    if ok and type(result) == "number" and THROTTLED[result] then
+        stats.throttled = stats.throttled + 1
+        burst = 99
+        C_Timer.After(2, Pump) -- keep it and try again shortly
+        return
+    end
+    table.remove(outbox, 1)
     if not ok or (type(result) == "number" and result ~= 0) or result == false then
         stats.failed = tostring(ok and result or "error")
     end
+    burst = burst + 1
+    C_Timer.After(burst < 4 and 0.25 or 1.1, Pump)
 end
+
+local function Send(msg)
+    if #outbox >= 40 then return end -- never pile up
+    outbox[#outbox + 1] = msg
+    if not pumping then pumping = true; Pump() end
+end
+
+-- Our own messages come back to us; a per-session token in our snapshot
+-- header lets us recognize (and ignore) them.
+local TOKEN
+local function Token()
+    if TOKEN then return TOKEN end
+    local guid = UnitGUID and UnitGUID("player")
+    if guid and not IsSecret(guid) then TOKEN = (guid:gsub("[^%w]", "")):sub(-10) end
+    if not TOKEN or TOKEN == "" then
+        local name = UnitName("player")
+        TOKEN = tostring(math.random(100000, 999999)) .. ((name and not IsSecret(name)) and #name or 0) .. math.floor((GetTime() * 1000) % 1000)
+    end
+    return TOKEN
+end
+local selfNames = {}
 
 local function BuildEntries()
     local out = {}
@@ -58,16 +104,60 @@ local function BuildEntries()
     return out
 end
 
+local lastObj = {} -- questID -> objective text last sent
+
+local function ObjString(q)
+    local parts = {}
+    for _, o in ipairs(q.objectives or {}) do
+        if type(o.text) == "string" and not IsSecret(o.text) and o.text ~= "" then
+            parts[#parts + 1] = (o.finished and "+" or "-") .. o.text:gsub("[~\r\n]", " ")
+        end
+    end
+    local str = table.concat(parts, "~")
+    if #str > 235 then str = str:sub(1, 235) end
+    return str
+end
+
+-- Progress for each quest we share, only where it changed (or everything on request).
+local function ObjectiveMessages(force)
+    local out, keep = {}, {}
+    for _, q in ipairs(ns.quests or {}) do
+        if ns.questLoc and ns.questLoc[q.questID] and not q.complete then
+            keep[q.questID] = true
+            local str = ObjString(q)
+            if force or lastObj[q.questID] ~= str then
+                lastObj[q.questID] = str
+                out[#out + 1] = q.questID .. ":" .. str
+            end
+        end
+    end
+    for id in pairs(lastObj) do if not keep[id] then lastObj[id] = nil end end
+    -- several quests per message: "O" .. id:text ^ id:text ...
+    local msgs, cur = {}, "O"
+    for _, chunk in ipairs(out) do
+        if #cur > 1 and #cur + #chunk + 1 > 245 then msgs[#msgs + 1] = cur; cur = "O" end
+        cur = cur .. (#cur > 1 and "^" or "") .. chunk
+    end
+    if #cur > 1 then msgs[#msgs + 1] = cur end
+    return msgs
+end
+
 local function SendSnapshot()
     sendQueued = false
     if not Enabled() or not InParty() then return end
+    local force = forceNext
+    forceNext = false
     local entries = BuildEntries()
     local sig = table.concat(entries, ";")
-    if sig == lastSent and not forceNext then return end
-    lastSent, forceNext = sig, false
+    local objMsgs = ObjectiveMessages(force)
+    if sig == lastSent and not force then
+        for _, m in ipairs(objMsgs) do Send(m) end
+        return
+    end
+    lastSent = sig
     seq = (seq % 999) + 1
     local _, myClass = UnitClass("player")
-    local msgs = { "S" .. seq .. ":" .. ((myClass and not IsSecret(myClass)) and myClass or "") }
+    local msgs = { "S" .. seq .. ":" .. ((myClass and not IsSecret(myClass)) and myClass or "") .. ":" .. Token() }
     local head = "D" .. seq .. ":"
     local cur = head
     for _, e in ipairs(entries) do
@@ -76,10 +166,9 @@ local function SendSnapshot()
     end
     if cur ~= head then msgs[#msgs + 1] = cur end
     msgs[#msgs + 1] = "E" .. seq
+    for _, m in ipairs(objMsgs) do msgs[#msgs + 1] = m end
     stats.sent, stats.sentAt = #entries, GetTime()
-    for i, m in ipairs(msgs) do
-        C_Timer.After((i - 1) * 0.2, function() Send(m) end) -- gently paced
-    end
+    for _, m in ipairs(msgs) do Send(m) end
 end
 
 local function QueueSend(force)
@@ -112,8 +201,15 @@ local QueueDraw
 local function OnMessage(text, sender)
     if not sender or IsSecret(sender) or IsSecret(text) then stats.secret = true return end
     local name = Ambiguate and Ambiguate(sender, "short") or sender:match("^[^-]+")
+    if selfNames[name] then return end
     local me = UnitName("player")
     if me and not IsSecret(me) and name == me then return end
+    if text:sub(1, 1) == "S" and text:find(":" .. Token(), 1, true) then -- our own snapshot came back
+        selfNames[name] = true
+        members[name] = nil
+        stats.from[name] = nil
+        return
+    end
     if not InParty() then return end
     local kind = text:sub(1, 1)
     if kind == "R" then
@@ -123,7 +219,7 @@ local function OnMessage(text, sender)
     local m = members[name] or { quests = {} }
     members[name] = m
     if kind == "S" then
-        local sq, class = text:match("^S(%d+):?(%u*)$")
+        local sq, class = text:match("^S(%d+):?(%u*)")
         m.seq, m.building = sq or text:sub(2), {}
         if class and class ~= "" then m.class = class end
     elseif kind == "D" then
@@ -132,6 +228,19 @@ local function OnMessage(text, sender)
         for id, map, x, y, t in body:gmatch("(%d+),(%d+),(%d+),(%d+),(%a);") do
             m.building[tonumber(id)] = { mapID = tonumber(map), x = tonumber(x) / 1000, y = tonumber(y) / 1000, t = t }
         end
+    elseif kind == "O" then
+        m.obj = m.obj or {}
+        for chunk in text:sub(2):gmatch("[^%^]+") do
+            local id, body = chunk:match("^(%d+):(.*)$")
+            if id then
+                local lines = {}
+                for part in body:gmatch("[^~]+") do
+                    lines[#lines + 1] = { done = part:sub(1, 1) == "+", text = part:sub(2) }
+                end
+                m.obj[tonumber(id)] = lines
+            end
+        end
+        if ns.RefreshPartyTooltip then ns.RefreshPartyTooltip() end
     elseif kind == "E" then
         if text:sub(2) == m.seq and m.building then
             m.quests, m.building = m.building, nil
@@ -174,15 +283,50 @@ local function Title(id)
     return q and q[1] or ("Quest " .. id)
 end
 
-local function OnEnter(self)
+local hovered, hoverShift
+local function Fill(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(Title(self.questID), 1, 0.82, 0)
+    hoverShift = IsShiftKeyDown() and true or false
     for _, who in ipairs(self.who) do
         GameTooltip:AddLine(who.colored, 1, 1, 1)
+        if hoverShift then
+            local m = members[who.name]
+            local lines = m and m.obj and m.obj[self.questID]
+            if lines and #lines > 0 then
+                for _, l in ipairs(lines) do
+                    if l.done then GameTooltip:AddLine("  " .. l.text, 0.4, 1, 0.4, true)
+                    else GameTooltip:AddLine("  " .. l.text, 0.9, 0.9, 0.9, true) end
+                end
+            else
+                GameTooltip:AddLine("  no progress shared yet", 0.6, 0.6, 0.6)
+            end
+        end
     end
     GameTooltip:AddLine("Party quest", 0.6, 0.6, 0.6)
     GameTooltip:Show()
 end
+
+local function OnEnter(self)
+    hovered = self
+    ns.Safe("party tooltip", Fill, self)
+end
+
+local function OnLeave()
+    hovered = nil
+    GameTooltip:Hide()
+end
+
+-- Shift pressed/released while hovering, or new progress arrived: redraw it.
+function ns.RefreshPartyTooltip()
+    if hovered and hovered:IsShown() and GameTooltip:IsOwned(hovered) then ns.Safe("party tooltip", Fill, hovered) end
+end
+local shiftWatch = CreateFrame("Frame")
+shiftWatch:SetScript("OnUpdate", function()
+    if not hovered then return end
+    if not hovered:IsShown() or not GameTooltip:IsOwned(hovered) then hovered = nil; return end
+    if (IsShiftKeyDown() and true or false) ~= hoverShift then ns.RefreshPartyTooltip() end
+end)
 
 local function SetClassLook(pin, class)
     local c = class and not IsSecret(class) and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
@@ -205,7 +349,7 @@ local function Acquire()
         pin.backing:SetColorTexture(0, 0, 0, 0.9)
         pin.icon = Circle(pin, "ARTWORK", 0, 3)
         pin:SetScript("OnEnter", OnEnter)
-        pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        pin:SetScript("OnLeave", OnLeave)
         if ns.LiftForOpenMap then pin:SetScript("OnShow", ns.LiftForOpenMap) end
         pin:Hide()
     end
@@ -224,7 +368,7 @@ local function AcquireMini()
         pin.backing:SetColorTexture(0, 0, 0, 0.9)
         pin.icon = Circle(pin, "ARTWORK", 0, 2)
         pin:SetScript("OnEnter", OnEnter)
-        pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        pin:SetScript("OnLeave", OnLeave)
         pin:Hide()
     end
     miniActive[pin] = true
@@ -246,12 +390,13 @@ function ns.PartyDebug()
         Enabled() and "on" or "off", inParty and "yes" or "no", Channel(), stats.sent,
         stats.sentAt and ("%ds ago"):format(GetTime() - stats.sentAt) or "never",
         stats.failed and (" |cffff4444(send failed: " .. stats.failed .. ")|r") or "")
+        .. ((stats.throttled or 0) > 0 and (" |cffffcc00(slowed by the game " .. stats.throttled .. "x, all retried)|r") or "")
     local any = false
     for name, st in pairs(stats.from) do
         any = true
         out[#out + 1] = ("  from %s: %d quests, %ds ago"):format(name, st.count, GetTime() - st.at)
     end
-    if not any then out[#out + 1] = "  nothing received from party members yet (they need QuestLite 1.5.9+)" end
+    if not any then out[#out + 1] = "  nothing received from party members yet (they need the same QuestLite version)" end
     if stats.secret then out[#out + 1] = "  some party data was hidden by the game" end
     out[#out + 1] = ("  party pins drawn: %d"):format(ns.partyPinCount or 0)
     return out

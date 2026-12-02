@@ -1,5 +1,16 @@
 # QuestLite changelog
 
+## 1.6.6
+
+- Party sync no longer gets cut off by the game's addon message limit: messages are paced, several quests' progress share one message, and anything the game holds back is sent again a moment later
+- QuestLite no longer counts your own party sync messages as coming from a party member
+- Everyone in the party needs 1.6.6 for party sync
+
+## 1.6.5
+
+- Party quests: hold Shift while hovering a party member's quest pin to see their objective progress (both of you need 1.6.5)
+- Party announcements: finishing the last objective of a quest now posts just one line, "complete!", instead of both "done" and "complete!"
+
 ## 1.6.4
 
 - Fixed quest item buttons next to the tracker not using the item when clicked
