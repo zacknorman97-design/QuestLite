@@ -181,11 +181,14 @@ end
 
 -- OpenMap's stitched view often reports the whole continent at mid zoom.
 -- Then each zone's areas are drawn in that zone's own spot on the continent.
-function PinMethods:DrawContinent()
+-- skip: a zone not to draw (the one the map is on). near: only zones whose
+-- rectangle reaches into the visible map (half a map out), for the
+-- neighbours OpenMap's stitched zone view shows around the current zone.
+function PinMethods:DrawZones(skip, near)
     local byZone, order = {}, {}
     for _, q in ipairs(ns.quests) do
         local l = ns.questLoc and ns.questLoc[q.questID]
-        if l and not q.complete and ns.IsAreaShown(q.questID) then
+        if l and l.mapID ~= skip and not q.complete and ns.IsAreaShown(q.questID) then
             if not byZone[l.mapID] then byZone[l.mapID] = {}; order[#order + 1] = l.mapID end
             table.insert(byZone[l.mapID], q.questID)
         end
@@ -194,7 +197,9 @@ function PinMethods:DrawContinent()
     local map = self:GetMap()
     local n = 0
     for _, zoneID in ipairs(order) do
-        local minX, maxX, minY, maxY = C_Map.GetMapRectOnMap(zoneID, self.mapID)
+        local ok, minX, maxX, minY, maxY = pcall(C_Map.GetMapRectOnMap, zoneID, self.mapID)
+        if not ok then minX = nil end
+        if near and minX and not (minX < 1.5 and maxX > -0.5 and minY < 1.5 and maxY > -0.5) then minX = nil end
         if minX and maxX and maxX > minX and maxY > minY then
             if C_QuestLog.SetMapForQuestPOIs then
                 pcall(C_QuestLog.SetMapForQuestPOIs, zoneID)
@@ -210,7 +215,11 @@ function PinMethods:DrawContinent()
         end
     end
     self.poiKey = nil -- the game's area data now points at the last zone drawn
-    ns.areaCount = n
+    return n
+end
+
+function PinMethods:DrawContinent()
+    ns.areaCount = self:DrawZones()
 end
 
 function PinMethods:Refresh(force)
@@ -227,6 +236,14 @@ function PinMethods:Refresh(force)
     ns.areaCount = 0
     if not visible then return end
     if continent then return self:DrawContinent() end
+    -- OpenMap's stitched zone view shows the zones around this one too:
+    -- draw their quests' areas in place (before this zone's, which needs the
+    -- game's area data pointed back at this map)
+    local around = 0
+    if Stitched() then
+        around = self:DrawZones(self.mapID, true)
+        self.poiKey = nil
+    end
     -- The game builds area data for one map at a time. Blizzard's quest log
     -- points it at the viewed map (SyncQuestSystemWithCurrentMap) and then
     -- refreshes it; with questPOI off that may never happen for other zones,
@@ -243,11 +260,14 @@ function PinMethods:Refresh(force)
     local n = 0
     for _, q in ipairs(ns.quests) do
         if not q.complete and ns.IsAreaShown(q.questID) then
-            self:DrawBlob(q.questID, true)
-            n = n + 1
+            local l = ns.questLoc and ns.questLoc[q.questID]
+            if not (around > 0 and l and l.mapID ~= self.mapID) then -- neighbours already drawn
+                self:DrawBlob(q.questID, true)
+                n = n + 1
+            end
         end
     end
-    ns.areaCount = n
+    ns.areaCount = n + around
 end
 
 ---------------------------------------------------------------------------

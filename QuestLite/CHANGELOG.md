@@ -1,5 +1,84 @@
 # QuestLite changelog
 
+## 2.0.1
+
+- **Mobs that drop a quest starter:** their tooltip says what they drop and which quest it starts, like "Drops Sharptalon's Claw: starts [30] Sharptalon's Claw", while you can still take that quest. It notes when you already have the item, or when you're too low to start it. 73 quests from about 810 mobs, from QuestieDB
+- **Quest starters on the map:** quests that start from an item a mob drops get a "!" with a small bag where the item drops (the mob's spot, or the busiest patch when several mobs drop it), on the world map and minimap. The tooltip says what drops it and from whom; Shift for objectives. Settings > World Map
+- **Announce quest starters:** looting an item that starts a quest tells your party, like "QuestLite: looted [Sharptalon's Claw], it starts [Sharptalon's Claw]", with the quest as a clickable link. On by default; Settings > Party, or /ql announcestarter
+- **Quest givers on the minimap:** QuestLite draws "!" on the minimap for the zone you're in, with the same tooltip as the world map (hold Shift for objectives). Skipped while OneForAll is loaded, since it draws its own. Settings > Minimap
+- Quests whose only giver stands in the other faction's capital (like In Search of Thaelrid in Darnassus for Horde) count as the other faction's, along with what follows them, so they stop showing in your lists and as "!" pins
+- A quest that appears twice (an Alliance and a Horde copy, or a chain part and a single card) shows once in the window's lists
+- NPC tooltips no longer list a quest twice when OneForAll lists it too: QuestLite leaves OneForAll's line and, with Shift held, just adds the objectives
+- Quest mob, kill XP and party lines on tooltips are checked before they're added, so they never show twice
+- /ql tipdebug logs what a tooltip does for 30 seconds (a test tool for tooltip bugs)
+- **Quest search:** a search box in the window's top bar, from any tab. Finds quests by name, then by quest giver (or the mob that drops the starter), and with "Search objectives" ticked, by objective text. Results look like the other lists, with the quest page and map buttons. Quests for your character only; "Show completed" adds the ones you've done. Also /ql search <name>
+- **Dungeon Prep is easier to follow:**
+  - Quests are grouped by what you do: Before you go (pickups outside, with the zones listed), Pick up inside, In your quest log, and Not yet (folded closed; click to open). A summary line up top counts each group
+  - Start lines say what to do: "Talk to Tsunaman, Stonetalon Mountains (47, 64)", or for drops, "Loot Damp Note from Blackfathom Tide Priestess inside the dungeon". Drop-started quests get a bag icon
+  - Folded chains show the part that comes next ("then: 2. ...") instead of hiding it
+  - Section headers stand out: a gold band and rule with space above, and the count in brackets
+  - Chain headers are plain white instead of blue, and the dungeon list is wider so names and counts fit
+  - The quest page has labelled rows, each with its own Show on map button: Chain starts at, Starts at, Turn in. A "Next step" line says what to do now ("Do the objectives, then turn in to Je'neu Sancrea" when it's in your log)
+- Optional lead-in quests (like Trouble in the Deeps, which closes once you take The Essence of Aku'Mai) are no longer treated as a required chain part. They're marked "Optional: leads to ..." and the quest they lead to no longer says "Not yet"
+- Chain parts that share a name say "do part 1 first" instead of naming themselves
+- Party announcements (progress, objectives done, quest complete, quest starters) link the quest, so party members can click it to read it
+- The hidden QuestLiteShare channel no longer takes channel 1: it waits until the game has joined General, and gives up slot 1 if it ever lands there
+
+## 2.0.0
+
+The biggest update yet: the QuestLite window, party pins for everyone, and a lot more. Your settings carry over. Party sync needs everyone on 2.0.0.
+
+- **New QuestLite window** in Blizzard's style, with six tabs (Where to Level, Dungeon Prep, Reputation, Class Quests, Party, Settings). Open it with the minimap button, `/ql`, or the tracker's right-click menu; it remembers the last tab and its size. Drag the bottom-right corner to make it bigger; the lists use the extra room and long lines wrap instead of being cut off
+  - **Where to Level:** zones ranked by how many quests you can pick up right now (no grey or red ones), with how many quest chains start there and which lead to dungeon quests or an attunement (Onyxia, Molten Core, UBRS, BWL, Scholomance, Naxxramas). Hover a zone for its chains; click it for the zone's quests as chain cards (same layout as Dungeon Prep), or click its map icon to open the zone on the world map
+  - **Dungeon Prep:** dungeons for your level and the quests to grab before each one: who gives them and where, what's in your log, and shown as compact cards: one per quest chain with its next step and where to start it, plus a Show on map button that opens the map and pins the quest giver. Click a chain to see every part (done, in your log, or locked) Covers 581 quests in 31 dungeons and raids
+  - **Party:** live party sync status (who's sharing, how many quests, when), party options, and buttons for the bug report and missing quest list
+  - **Settings:** every option, grouped by where it shows up (Quest Tracker, Tracker Appearance, World Map, Minimap, Tooltips, Nameplates & Chat, Automation & Sounds), with full-width labels, OneForAll notes under the options they affect, and Reset to defaults
+- **Quest details:** click any quest in the window for its full page: objectives (and the full story once it's in your log), where to get it, its whole chain (each part clickable) and its rewards
+- **Reward items you can hover:** rewards show as item icons in the window: hover for the full item, Shift-click to link it, Ctrl-click to preview it. Chain cards say what the chain ends with. From QuestieDB's item data, about 1,580 quests
+- **Quest links:** clicking a quest link in chat adds a strip of hoverable reward icons under its tooltip
+- `/ql debug` and the bug report now show QuestLite's memory use
+- Blizzard's Settings > AddOns > QuestLite now has a button that opens the window
+- `/ql` opens the window; `/ql next`, `/ql dungeons` and `/ql config` open it on that tab; `/ql help` lists the commands
+- **Leaner party sync:** objective names are sent once per quest, then only the progress numbers (a kill is now about 12 bytes instead of the whole objective text), and progress is shared for every quest in your log, including ones with no map marker. Party members who missed the names ask for them automatically. Everyone in the party needs this version
+- **Quest chains in tooltips:** "Part 2 of 7, next: Raising Spirits" on quest, map pin, quest giver and quest link tooltips
+- **Rewards in quest tooltips:** XP and money
+- **Quest item keybind:** Key Bindings > AddOns > QuestLite > "Use nearest quest item" uses your focused quest's item, or the nearest quest that has one
+- **Timed quests** show a countdown in the tracker, red in the last minute
+- **Auto-collapse other zones** (tracker menu or Settings): only the zone you're in and your class quests stay open; zones you open by hand stay open until you move on
+- **Party loot hint:** item tooltips say which party members still need the item for a quest, like "Grick Rimes needs this (3/6)" (needs party sync)
+- **Auto-share** (optional): shares a quest with your party when you accept it
+- **`/ql missing`:** quests you've accepted that QuestLite has no data for, with the quest giver and where you were, ready to copy
+- **`/ql report`:** debug info and errors in a box you can copy for bug reports
+- Quest mob icons now sit on the right side of enemy nameplates
+- Data tools: one `build_all.py` script, plus a weekly GitHub workflow that rebuilds the quest data from QuestieDB and opens a pull request when it changed
+- **Window fixes:** quest lists stop at the end instead of scrolling into empty space, a quest that doesn't fit no longer spills over the bottom (its reward icons covered "scroll for more"), the dungeon list scrolls when "Show all" makes it longer than the window, long dungeon names stay on one line, and the Party status card grows to fit its text
+- **Chains skip the other side's quests:** a chain that starts with an Alliance-only quest (like The Brassbolts Brothers before Gahz'rilla) no longer shows that part to Horde, and the other way round. If a quest really isn't for you, the detail page says why (faction, race or class)
+- **+ for group content:** quests whose work is elite enemies out in the world, or right outside a dungeon's entrance (like the chests in Uldaman's outer cave), show as [40+]. D still means you have to go inside. About 170 quests, worked out from QuestieDB's mob ranks and dungeon entrances
+- **Reputation on quest details:** the detail page lists the reputation a quest gives
+- Long quest lists only rebuild when your quests change, so scrolling and opening chains stay quick
+- **Smooth scrolling:** quest lists scroll by pixels with a real scroll bar (drag it, or use the wheel) instead of jumping a whole quest at a time, and keep your place when a chain opens or the window refreshes
+- **Reputation tab:** factions sorted by how much reputation you can earn from quests right now, with home cities folded under their own heading. Each faction shows your standing as a bar, how far the quests you can do take you ("+4,350, enough for Honored"), and its repeatable turn-ins with how many of the items you're carrying. A marker in the list shows which factions you have turn-in items for. Shows quests up to 5 levels above you; tick "All levels" for the rest. /ql rep
+- **Class Quests tab:** an "Up next" card with the class quest you can pick up now (or the next one you'll reach), then every quest for your class and race grouped by level. Chains say what they unlock where it matters (Defensive Stance, totems, Bear Form, pet taming, the paladin and warlock mounts). Tick "Show completed" to see finished ones. Quests that just leave one class out and profession quests don't count. /ql class
+- **Class quest alerts:** a chat message when you level into a new class quest (and one at login if any are waiting), with a clickable quest link. Turn it off in Settings
+- **Notes on quest cards:** Dungeon Prep and zone pages mark class quests and reputation with factions worth noting (not home cities), like "+75 Timbermaw Hold"
+- Quests you can no longer get because you took the other branch now drop off the lists
+- **Party progress in quest tooltips:** "Party members on this quest" (which the game reports for anyone, QuestLite or not) now shows each member's progress next to their name when they run QuestLite, like "Grick  Hyena Hide: 4/6", or "ready to turn in"
+- **Party pins without QuestLite:** party members who don't run QuestLite now get map and minimap pins too. The game tells QuestLite which quests they have, and each one is pinned where most of its objectives are (from QuestieDB). Turn-ins aren't pinned for party members. No progress for them, since only QuestLite can share that. The game only reports their quests while you're in the same zone, so QuestLite remembers what it saw (even across /reload) and keeps their pins when you split up, refreshing the next time you're together; tooltips say when it was last seen. The Party tab lists them as "locations only". Adds about 36 KB to the QuestLite_Text folder
+- /ql probe: checks which of your party members' quests the game reports (a test tool)
+- /ql scan: checks party members without QuestLite right now and says what was found (a test tool)
+- **Cleaner party pin tooltips:** the quest title with its level, what the quest asks for (from QuestLite's bundled quest text), one line per party member (with "2/3 done", "ready to turn in", or when they were last seen), their objective progress always shown for QuestLite users (no Shift needed), and a single blue "Party quest" footer
+- **Party quest mobs on nameplates:** mobs your party members need (for quests you don't have) get a blue skull or blue bag next to your own icons, and their tooltip says who needs them and for what ("Party: Tom  Bloodscalp Ears"). Works with or without QuestLite on their end, from QuestieDB's objective mobs (about 76 KB more in the QuestLite_Text folder). Follows the quest mob icon setting
+- **What's New page:** opens by itself the first time you open the window after an update, or any time from "What's new" next to the version number, or /ql new
+- **New login line:** version, how many quests you have and how many are ready to turn in, and how to open the window. The first login after an update says what's new instead (/ql new for the full list). Can be turned off in Settings
+- **Kill XP on mob tooltips:** what a kill is worth, the rested amount, and how many kills to your next level (Classic formula: elites double, grey mobs none). /ql xp turns it off
+- **Quests near me:** a button in Where to Level lists the quests you can pick up within 500 yards, nearest first, with the distance on each
+- **Learns quests it doesn't know:** accept a quest that isn't in QuestLite's data and it saves the quest, its giver and where, then adds it like any other quest (giver pins, zone pages). QuestLite users share these with each other automatically (party, guild and a hidden channel; quiet in fights and instances; checked and rate limited), so Forever's gaps fill in as people play. /ql learned shows the counts, /ql missing copies them for the addon's data, /ql share turns it off
+- **OpenMap:** in its stitched view, the quest areas of the zones around the one you're looking at are drawn too, and pins drawn during a fight get lifted over the map art once it ends
+- The item tooltip from a quest link's reward icons opens beside the quest instead of on top of it
+- Scroll bars only show when there's something to scroll
+- The What's New page lists everything new since 1.6.5, grouped, and hides the tab behind it while open
+
+
 ## 1.6.6
 
 - Party sync no longer gets cut off by the game's addon message limit: messages are paced, several quests' progress share one message, and anything the game holds back is sent again a moment later

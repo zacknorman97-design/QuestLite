@@ -75,6 +75,7 @@ end
 local quests, questKeys = LoadRaw("data/Forever/foreverQuestDB.lua", "questKeys", "questData")
 local npcs, npcKeys = LoadRaw("data/Forever/foreverNpcDB.lua", "npcKeys", "npcData")
 local objects, objectKeys = LoadRaw("data/Forever/foreverObjectDB.lua", "objectKeys", "objectData")
+local items, itemKeys = LoadRaw("data/Forever/foreverItemDB.lua", "itemKeys", "itemData")
 
 ---------------------------------------------------------------------------
 -- Static corrections (QuestieDB order: inherited, delta base, Forever authored)
@@ -193,7 +194,7 @@ local areaToMap = RunIn(NewEnv({}), ZoneDB.private.areaIdToUiMapId, "areaIdToUiM
 for k, v in pairs(RunIn(NewEnv({}), ZoneDB.private.areaIdToUiMapIdOverride or "return {}", "override")) do areaToMap[k] = v end
 
 RESULT = {
-    quests = quests, npcs = npcs, objects = objects, blacklist = blacklist, areaToMap = areaToMap,
-    questKeys = questKeys, npcKeys = npcKeys, objectKeys = objectKeys,
+    quests = quests, npcs = npcs, objects = objects, items = items, blacklist = blacklist, areaToMap = areaToMap,
+    questKeys = questKeys, npcKeys = npcKeys, objectKeys = objectKeys, itemKeys = itemKeys,
     raceMaskById = E.raceMaskById, classKeys = QuestieDB.classKeys,
 }

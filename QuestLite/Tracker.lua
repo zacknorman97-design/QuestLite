@@ -22,6 +22,7 @@ local function State()
     local db = ns.db
     db.untracked = db.untracked or {}        -- questID -> true
     db.collapsedZones = db.collapsedZones or {}
+    db.openZones = db.openZones or {} -- opened by hand while auto-collapse is on
     db.collapsedQuests = db.collapsedQuests or {}
     db.trackerSort = db.trackerSort or "level"
     return db
@@ -158,6 +159,17 @@ local function QuestMenu(owner, q)
 end
 
 local function Redraw() if tracker then tracker:Refresh() end end
+
+-- Timed quests count down once a second while one is in the tracker.
+local ticker = CreateFrame("Frame")
+local tick = 0
+ticker:SetScript("OnUpdate", function(_, elapsed)
+    if not ns.timedQuests then return end
+    tick = tick + elapsed
+    if tick < 1 then return end
+    tick = 0
+    if not InCombatLockdown() or not (ns.db and ns.db.itemButtons) then Redraw() end
+end)
 ns.RedrawTracker = Redraw
 
 -- Abandon every quest in a zone, after one confirmation. Spaced slightly so
@@ -192,13 +204,16 @@ StaticPopupDialogs["QUESTLITE_ABANDON_ZONE"] = {
     showAlert = true,
 }
 
+local IsCollapsed, ToggleZone -- defined further down, next to the zone grouping
+
 local function ZoneMenu(owner, zone)
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     local db = State()
     MenuUtil.CreateContextMenu(owner, function(_, root)
         root:CreateTitle(zone)
-        root:CreateButton(db.collapsedZones[zone] and "Expand" or "Collapse", function()
-            db.collapsedZones[zone] = not db.collapsedZones[zone] or nil
+        local st = ns.TrackerZoneState
+        root:CreateButton(IsCollapsed(db, zone, st.here, st.isClass) and "Expand" or "Collapse", function()
+            ToggleZone(db, zone)
             Redraw()
         end)
         root:CreateButton("Untrack all in zone", function()
@@ -232,6 +247,8 @@ local function TrackerMenu(owner)
             end,
                 function() db.zoneSort = z[1]; Redraw() end)
         end
+        root:CreateCheckbox("Auto-collapse other zones", function() return db.autoCollapse end,
+            function() wipe(db.openZones); ns.SetOption("autoCollapse", not db.autoCollapse) end)
         root:CreateCheckbox("Hide finished objectives", function() return db.hideDone end,
             function() ns.SetOption("hideDone", not db.hideDone) end)
         root:CreateCheckbox("Lock position", function() return db.trackerLock end,
@@ -240,11 +257,21 @@ local function TrackerMenu(owner)
             function() ns.SetOption("hideBlizzTracker", not db.hideBlizzTracker) end)
         root:CreateButton("Appearance (text size, opacity, size)...", function() ns.OpenSettings() end)
         root:CreateDivider()
+        root:CreateButton("Where to level...", function() ns.ShowWindow("where") end)
+        root:CreateButton("Dungeon prep...", function() ns.ShowWindow("dungeons") end)
+        root:CreateButton("Reputation quests...", function() ns.ShowWindow("rep") end)
+        root:CreateButton("Class quests...", function() ns.ShowWindow("class") end)
+        root:CreateButton("Party...", function() ns.ShowWindow("party") end)
+        root:CreateDivider()
         root:CreateButton("Collapse all zones", function()
             for _, q in ipairs(ns.quests) do if q.header then db.collapsedZones[q.header] = true end end
             Redraw()
         end)
-        root:CreateButton("Expand all zones", function() wipe(db.collapsedZones); Redraw() end)
+        root:CreateButton("Expand all zones", function()
+            wipe(db.collapsedZones)
+            for _, q in ipairs(ns.quests) do if q.header then db.openZones[q.header] = true end end
+            Redraw()
+        end)
 
         local hidden = {}
         for _, q in ipairs(ns.quests) do
@@ -271,7 +298,7 @@ local function RowOnClick(row, mouse)
         if mouse == "RightButton" then
             ZoneMenu(row, d.zone)
         else
-            db.collapsedZones[d.zone] = not db.collapsedZones[d.zone] or nil
+            ToggleZone(db, d.zone)
             Redraw()
         end
     elseif d.kind == "quest" or d.kind == "objective" then
@@ -534,18 +561,44 @@ local function GroupByZone()
         return base(a, b)
     end
     for _, list in pairs(zones) do table.sort(list, sorter) end
-    return zones, order, here
+    return zones, order, here, isClass
+end
+
+-- Collapsed by hand, or (with "auto-collapse other zones" on) any zone that
+-- isn't where you are or your class quests, unless you opened it.
+local lastHere, lastHereSet
+IsCollapsed = function(db, zone, here, isClass)
+    if db.collapsedZones[zone] then return true end
+    if db.autoCollapse and not db.openZones[zone] and zone ~= here and not (isClass and isClass[zone]) then return true end
+    return false
+end
+ns.TrackerZoneState = { here = nil, isClass = {} }
+
+ToggleZone = function(db, zone)
+    local st = ns.TrackerZoneState
+    if IsCollapsed(db, zone, st.here, st.isClass) then
+        db.collapsedZones[zone] = nil
+        db.openZones[zone] = true
+    else
+        db.collapsedZones[zone] = true
+        db.openZones[zone] = nil
+    end
 end
 
 -- Build every row first, then draw only the slice that fits the window.
 local function BuildSpecs(db)
     local specs = {}
-    local zones, order = GroupByZone()
+    ns.timedQuests = false
+    local zones, order, here, isClass = GroupByZone()
+    -- Moving to a new zone re-applies auto-collapse.
+    if lastHereSet and here ~= lastHere then wipe(db.openZones) end
+    lastHere, lastHereSet = here, true
+    ns.TrackerZoneState.here, ns.TrackerZoneState.isClass = here, isClass or {}
     local count = 0
     for zi, zone in ipairs(order) do
         local list = zones[zone]
         count = count + #list
-        local collapsed = db.collapsedZones[zone] and true or false
+        local collapsed = IsCollapsed(db, zone, here, isClass)
         -- Collapsed zones show a check when something inside is ready to turn in.
         local ready = false
         if collapsed then
@@ -576,6 +629,21 @@ local function BuildSpecs(db)
                     local red = RED_FONT_COLOR or { r = 1, g = 0.1, b = 0.1 }
                     specs[#specs + 1] = { kind = "objective", indent = 14, color = red, colorHL = red,
                         text = DASH .. (FAILED or "Failed"), data = { kind = "objective", q = q } }
+                end
+                -- Timed quests: time left, red in the last minute.
+                local total, elapsed = nil, nil
+                if C_QuestLog.GetTimeAllowed and not q.complete then
+                    local ok, t, e = pcall(C_QuestLog.GetTimeAllowed, q.questID)
+                    if ok and type(t) == "number" and type(e) == "number" and t > 0 then total, elapsed = t, e end
+                end
+                if total then
+                    local left = math.floor(math.max(0, total - elapsed))
+                    ns.timedQuests = true
+                    local col = left <= 60 and (RED_FONT_COLOR or { r = 1, g = 0.1, b = 0.1 }) or Color("Normal")
+                    local clock = left >= 3600 and ("%d:%02d:%02d"):format(math.floor(left / 3600), math.floor((left % 3600) / 60), left % 60)
+                        or ("%d:%02d"):format(math.floor(left / 60), left % 60)
+                    specs[#specs + 1] = { kind = "objective", indent = 14, color = col, colorHL = col,
+                        text = DASH .. "Time left: " .. clock, data = { kind = "objective", q = q } }
                 end
                 -- Quests that cost gold: what you have toward what's needed.
                 local need = C_QuestLog.GetRequiredMoney and C_QuestLog.GetRequiredMoney(q.questID) or 0
@@ -909,12 +977,21 @@ local function HookBlizzard()
     local frame = ObjectiveTrackerFrame
     if hooked or not frame then return end
     hooked = true
+    local queued, fixes = false, 0
     local function Recheck()
         if not WantHidden() then return end
         frame:SetAlpha(0)
         if frame:GetParent() ~= holder then
             if InCombatLockdown() then pendingBlizz = true
-            else C_Timer.After(0, function() ns.Safe("hide Blizzard tracker", ApplyBlizzard) end) end
+            elseif not queued and fixes < 5 then -- one fix-up at a time, at most 5 in a row
+                queued = true
+                fixes = fixes + 1
+                if fixes == 1 then C_Timer.After(10, function() fixes = 0 end) end
+                C_Timer.After(0.1, function()
+                    queued = false
+                    ns.Safe("hide Blizzard tracker", ApplyBlizzard)
+                end)
+            end
         end
     end
     hooksecurefunc(frame, "SetParent", Recheck)

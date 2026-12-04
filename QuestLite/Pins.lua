@@ -339,6 +339,8 @@ local function EndInfo(questID)
     return info
 end
 
+ns.QuestEndInfo = EndInfo
+
 -- Where to put a quest's turn-in "?": the turn-in NPC's spot from the bundled
 -- data (closest to the game's own marker if it has one), else the game's marker.
 local function TurnInSpot(q, poi)
@@ -573,6 +575,14 @@ ns.onLoaded[#ns.onLoaded + 1] = function()
         end)
     end
 end
+
+-- Pins drawn during a fight may not have taken their lift over OpenMap's
+-- art: lift again once it ends.
+local regen = CreateFrame("Frame")
+regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+regen:SetScript("OnEvent", function()
+    if OpenMapAPI and WorldMapFrame and WorldMapFrame:IsShown() then ns.Safe("map pins", ns.LiftWorldPins) end
+end)
 
 local zoneWatcher = CreateFrame("Frame")
 zoneWatcher:RegisterEvent("ZONE_CHANGED_NEW_AREA")

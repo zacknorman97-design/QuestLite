@@ -229,3 +229,4 @@ OUTPUT_TEXT = table.concat(t, "\n") .. "\n"
 print(("turn-ins: %d quests"):format(endCount))
 print(("kept %d quests on %d maps; skipped: blacklist %d, event %d, child %d, no start location %d"):format(
     kept, #maps, skipped.blacklist, skipped.event, skipped.child, skipped.nostart))
+GEN = { info = info, RaceList = RaceList, ClassList = ClassList } -- for later steps (dungeons.lua, objpos.lua)

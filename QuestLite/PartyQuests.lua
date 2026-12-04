@@ -10,8 +10,9 @@
 --   D<seq>:id,map,x,y,t;...    entries (x, y in 0..1000; t = m/i/o/e/c, c = ready to turn in)
 --   E<seq>                     end of snapshot
 --   S<seq>:<CLASS>:<token>     (the token lets us ignore our own messages)
---   O<id>:+text~-text^<id>:... objective progress (+ done, - not yet), several
---                              quests per message; only quests whose progress changed
+--   N<id>:name~name^<id>:...   objective names, once per quest (or when asked)
+--   P<id>:4/6,+,-^<id>:...     progress only: counts, or + done / - not yet
+--   Q<id>,<id>                 "please send the names for these quests"
 
 local ADDON, ns = ...
 local HBDPins = LibStub and LibStub("HereBeDragons-Pins-2.0", true)
@@ -104,41 +105,74 @@ local function BuildEntries()
     return out
 end
 
-local lastObj = {} -- questID -> objective text last sent
+-- Objective progress, in two parts so updates stay tiny:
+--   names are sent once per quest ("Feed Satchel", "Coyote slain"), and
+--   progress is just numbers ("4/6") or a done flag (+/-) for objectives without a count.
+local sentNames = {}    -- questID -> names string already sent
+local sentProgress = {} -- questID -> progress string already sent
+local namesRequested = {} -- questIDs a party member asked names for
 
-local function ObjString(q)
-    local parts = {}
-    for _, o in ipairs(q.objectives or {}) do
-        if type(o.text) == "string" and not IsSecret(o.text) and o.text ~= "" then
-            parts[#parts + 1] = (o.finished and "+" or "-") .. o.text:gsub("[~\r\n]", " ")
-        end
-    end
-    local str = table.concat(parts, "~")
-    if #str > 235 then str = str:sub(1, 235) end
-    return str
+-- "Feed Satchel: 4/6" -> "Feed Satchel", "4/6"; "Speak with Tor'gan" -> name, nil
+local function SplitObjective(text)
+    local name, have, need = text:match("^(.-):%s*(%d+)%s*/%s*(%d+)%s*$")
+    if name then return name, have .. "/" .. need end
+    have, need, name = text:match("^(%d+)%s*/%s*(%d+)%s+(.+)$")
+    if name then return name, have .. "/" .. need end
+    return text, nil
 end
 
--- Progress for each quest we share, only where it changed (or everything on request).
-local function ObjectiveMessages(force)
-    local out, keep = {}, {}
-    for _, q in ipairs(ns.quests or {}) do
-        if ns.questLoc and ns.questLoc[q.questID] and not q.complete then
-            keep[q.questID] = true
-            local str = ObjString(q)
-            if force or lastObj[q.questID] ~= str then
-                lastObj[q.questID] = str
-                out[#out + 1] = q.questID .. ":" .. str
-            end
+local function Clean(str) return (str:gsub("[~%^\r\n:,]", " ")) end
+
+local function QuestParts(q)
+    local names, prog = {}, {}
+    for _, o in ipairs(q.objectives or {}) do
+        if type(o.text) == "string" and not IsSecret(o.text) and o.text ~= "" then
+            local name, count = SplitObjective(o.text)
+            names[#names + 1] = Clean(name)
+            prog[#prog + 1] = count or (o.finished and "+" or "-")
         end
     end
-    for id in pairs(lastObj) do if not keep[id] then lastObj[id] = nil end end
-    -- several quests per message: "O" .. id:text ^ id:text ...
-    local msgs, cur = {}, "O"
-    for _, chunk in ipairs(out) do
-        if #cur > 1 and #cur + #chunk + 1 > 245 then msgs[#msgs + 1] = cur; cur = "O" end
+    local n = table.concat(names, "~")
+    if #n > 200 then n = n:sub(1, 200) end
+    return n, table.concat(prog, ",")
+end
+
+-- Pack "Xid:payload" chunks into as few messages as fit.
+local function Pack(kind, chunks)
+    local msgs, cur = {}, kind
+    for _, chunk in ipairs(chunks) do
+        if #cur > 1 and #cur + #chunk + 1 > 245 then msgs[#msgs + 1] = cur; cur = kind end
         cur = cur .. (#cur > 1 and "^" or "") .. chunk
     end
     if #cur > 1 then msgs[#msgs + 1] = cur end
+    return msgs
+end
+
+-- Progress for every quest in your log (not only ones on the map), names
+-- only when new or asked for.
+local function ObjectiveMessages(force)
+    local nameChunks, progChunks, keep = {}, {}, {}
+    for _, q in ipairs(ns.quests or {}) do
+        if not q.complete then
+            local id = q.questID
+            keep[id] = true
+            local names, prog = QuestParts(q)
+            if names ~= "" then
+                if force or namesRequested[id] or sentNames[id] ~= names then
+                    sentNames[id] = names
+                    nameChunks[#nameChunks + 1] = id .. ":" .. names
+                end
+                if force or sentProgress[id] ~= prog then
+                    sentProgress[id] = prog
+                    progChunks[#progChunks + 1] = id .. ":" .. prog
+                end
+            end
+        end
+    end
+    wipe(namesRequested)
+    for id in pairs(sentNames) do if not keep[id] then sentNames[id] = nil; sentProgress[id] = nil end end
+    local msgs = Pack("N", nameChunks) -- names first, so progress always has something to attach to
+    for _, m in ipairs(Pack("P", progChunks)) do msgs[#msgs + 1] = m end
     return msgs
 end
 
@@ -228,19 +262,39 @@ local function OnMessage(text, sender)
         for id, map, x, y, t in body:gmatch("(%d+),(%d+),(%d+),(%d+),(%a);") do
             m.building[tonumber(id)] = { mapID = tonumber(map), x = tonumber(x) / 1000, y = tonumber(y) / 1000, t = t }
         end
-    elseif kind == "O" then
-        m.obj = m.obj or {}
+    elseif kind == "N" then -- objective names (sent once per quest)
+        m.names = m.names or {}
         for chunk in text:sub(2):gmatch("[^%^]+") do
             local id, body = chunk:match("^(%d+):(.*)$")
             if id then
-                local lines = {}
-                for part in body:gmatch("[^~]+") do
-                    lines[#lines + 1] = { done = part:sub(1, 1) == "+", text = part:sub(2) }
-                end
-                m.obj[tonumber(id)] = lines
+                local list = {}
+                for part in body:gmatch("[^~]+") do list[#list + 1] = part end
+                m.names[tonumber(id)] = list
             end
         end
         if ns.RefreshPartyTooltip then ns.RefreshPartyTooltip() end
+    elseif kind == "P" then -- progress numbers
+        m.prog = m.prog or {}
+        local missingNames = {}
+        for chunk in text:sub(2):gmatch("[^%^]+") do
+            local id, body = chunk:match("^(%d+):(.*)$")
+            if id then
+                id = tonumber(id)
+                local list = {}
+                for part in (body .. ","):gmatch("([^,]*),") do list[#list + 1] = part end
+                m.prog[id] = list
+                if not (m.names and m.names[id]) then missingNames[#missingNames + 1] = id end
+            end
+        end
+        -- Missed the names (joined late, message lost)? Ask once in a while.
+        if #missingNames > 0 and (not m.askedAt or GetTime() - m.askedAt > 20) then
+            m.askedAt = GetTime()
+            Send("Q" .. table.concat(missingNames, ","))
+        end
+        if ns.RefreshPartyTooltip then ns.RefreshPartyTooltip() end
+    elseif kind == "Q" then -- someone asks for names of these quests
+        for id in text:sub(2):gmatch("%d+") do namesRequested[tonumber(id)] = true end
+        QueueSend(false)
     elseif kind == "E" then
         if text:sub(2) == m.seq and m.building then
             m.quests, m.building = m.building, nil
@@ -256,6 +310,158 @@ local function DropGoneMembers()
     for name in pairs(members) do
         if not StillInParty(name) then members[name] = nil; stats.from[name] = nil end
     end
+end
+
+---------------------------------------------------------------------------
+-- Party members without QuestLite: the game still tells us which quests they
+-- have (C_QuestLog.IsUnitOnQuest), so we ask about every quest QuestLite knows
+-- and pin them where most of the objectives are (or the turn-in, for quests
+-- with nothing to kill or collect). No progress: only QuestLite can share that.
+---------------------------------------------------------------------------
+local seen = {} -- name -> { class, quests = { [id] = loc } }
+local spotCache = {}
+local function QuestSpot(id)
+    local c = spotCache[id]
+    if c ~= nil then return c or nil end
+    if not QuestLiteObjPos then
+        local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+        if load then pcall(load, "QuestLite_Text") end
+    end
+    local p = QuestLiteObjPos and QuestLiteObjPos[id]
+    if p then
+        c = { mapID = p[1], x = p[2] / 1000, y = p[3] / 1000, t = "o" }
+    else
+        local str = ns.StartsData and ns.StartsData.Ends and ns.StartsData.Ends[id]
+        local v = {}
+        for n in (str or ""):gmatch("[^,]+") do v[#v + 1] = tonumber(n) end
+        if v[2] and v[3] and v[4] then c = { mapID = v[2], x = v[3] / 1000, y = v[4] / 1000, t = "c" } end
+    end
+    spotCache[id] = c or false
+    return c
+end
+
+local scanStats = { runs = 0 }
+-- The game only reports a party member's quests while they're in your zone, so
+-- what we learn is remembered (across /reload too) and their pins stay after
+-- you split up; the next time you're together the list refreshes.
+local restored = false
+local function Saved()
+    if not ns.db then return {} end
+    ns.db.partySeen = ns.db.partySeen or {}
+    return ns.db.partySeen
+end
+local function Remember(name, entry)
+    local ids = {}
+    for id in pairs(entry.quests) do ids[#ids + 1] = id end
+    Saved()[name] = { class = entry.class, at = entry.at, ids = table.concat(ids, ",") }
+end
+local function Restore(name)
+    local sv = Saved()[name]
+    if not sv then return end
+    local list = {}
+    for idText in (sv.ids or ""):gmatch("%d+") do
+        local id = tonumber(idText)
+        local loc = QuestSpot(id)
+        if loc then list[id] = loc end
+    end
+    return { class = sv.class, quests = list, sig = sv.ids, at = sv.at }
+end
+
+local function ScanUnsynced()
+    scanStats.runs, scanStats.at = scanStats.runs + 1, GetTime()
+    scanStats.members = {}
+    if not (Enabled() and InParty()) then
+        scanStats.skipped = not Enabled() and "party quests are off" or "not in a party"
+        if next(seen) then wipe(seen); QueueDraw() end
+        if ns.db and not InParty() then ns.db.partySeen = nil end
+        return
+    end
+    scanStats.skipped = nil
+    local D = ns.StartsData
+    local changed, present = false, {}
+    for i = 1, GetNumSubgroupMembers() do
+        local unit = "party" .. i
+        local name = UnitName(unit)
+        local st = { unit = unit, name = name and not IsSecret(name) and name or "?" }
+        scanStats.members[#scanStats.members + 1] = st
+        if name and not IsSecret(name) then
+            present[name] = true
+            if not restored and not seen[name] and not stats.from[name] then
+                seen[name] = Restore(name)
+                if seen[name] then changed = true end
+            end
+        end
+        if not name or IsSecret(name) then st.why = "name hidden by the game"
+        elseif stats.from[name] then st.why = "runs QuestLite (synced)"
+        elseif selfNames[name] then st.why = "that's you"
+        elseif not UnitIsConnected(unit) then st.why = "offline (keeping what we last saw)" end
+        if name and not IsSecret(name) and UnitIsConnected(unit) then
+            if not stats.from[name] and not selfNames[name] then -- they don't sync: ask the game
+                local _, class = UnitClass(unit)
+                local list = {}
+                st.found, st.located, st.errors = 0, 0, 0
+                for qid in pairs(D and D.Quests or {}) do
+                    local ok, on = pcall(C_QuestLog.IsUnitOnQuest, unit, qid)
+                    if not ok then st.errors = st.errors + 1 end
+                    if ok and on == true then
+                        st.found = st.found + 1
+                        local loc = QuestSpot(qid)
+                        if loc then list[qid] = loc; st.located = st.located + 1 end
+                    end
+                end
+                local old = seen[name]
+                if st.found == 0 and old then
+                    -- out of range (another zone): keep what we saw last time
+                    st.kept = old.at
+                else
+                    local sig = {}
+                    for id in pairs(list) do sig[#sig + 1] = id end
+                    table.sort(sig)
+                    sig = table.concat(sig, ",")
+                    if not old or old.sig ~= sig then changed = true end
+                    seen[name] = { class = class and not IsSecret(class) and class or nil, quests = list, sig = sig, at = time() }
+                    Remember(name, seen[name])
+                end
+            elseif seen[name] then
+                seen[name] = nil; Saved()[name] = nil; changed = true -- they started syncing
+            end
+        end
+    end
+    restored = true
+    for name in pairs(seen) do if not present[name] then seen[name] = nil; Saved()[name] = nil; changed = true end end
+    for name in pairs(Saved()) do if not present[name] then Saved()[name] = nil end end
+    if changed then QueueDraw() end
+end
+
+local function Ago(at)
+    local s = math.max(0, time() - (at or time()))
+    if s < 90 then return "just now" end
+    if s < 5400 then return math.floor(s / 60 + 0.5) .. " min ago" end
+    return math.floor(s / 3600 + 0.5) .. " h ago"
+end
+ns.ScanUnsyncedParty = ScanUnsynced
+
+-- /ql scan: run it now and say what happened, step by step.
+function ns.PartyScanReport()
+    ScanUnsynced()
+    local out = {}
+    if scanStats.skipped then out[1] = "party scan skipped: " .. scanStats.skipped; return out end
+    out[1] = ("party scan: %d party member%s, objective spots %s"):format(#scanStats.members, #scanStats.members == 1 and "" or "s",
+        QuestLiteObjPos and "loaded" or "|cffff4444not loaded (update the QuestLite_Text folder too)|r")
+    for _, st in ipairs(scanStats.members) do
+        if st.why then
+            out[#out + 1] = ("  %s: skipped, %s"):format(st.name, st.why)
+        else
+            if st.kept then
+                out[#out + 1] = ("  %s: not in your zone, so the game says nothing; showing what we saw %s"):format(st.name, Ago(st.kept))
+            else
+                out[#out + 1] = ("  %s: %d quests found, %d with a spot on the map%s"):format(st.name, st.found or 0, st.located or 0,
+                    (st.errors or 0) > 0 and (" (" .. st.errors .. " lookups failed)") or "")
+            end
+        end
+    end
+    out[#out + 1] = ("  party pins drawn: %d (quests you also have don't get one)"):format(ns.partyPinCount or 0)
+    return out
 end
 
 ---------------------------------------------------------------------------
@@ -283,27 +489,72 @@ local function Title(id)
     return q and q[1] or ("Quest " .. id)
 end
 
+-- { {text = "Feed Satchel: 4/6", done = false}, ... } from names + progress
+local function MemberObjectives(m, questID)
+    local names = m and m.names and m.names[questID]
+    local prog = m and m.prog and m.prog[questID]
+    if not (names and prog) then return nil end
+    local out = {}
+    for i, name in ipairs(names) do
+        local p = prog[i] or ""
+        local have, need = p:match("^(%d+)/(%d+)$")
+        if have then
+            out[#out + 1] = { text = name .. ": " .. p, done = tonumber(have) >= tonumber(need), have = have, need = need, name = name }
+        else
+            out[#out + 1] = { text = name, done = p == "+", name = name }
+        end
+    end
+    return out
+end
+
 local hovered, hoverShift
 local function Fill(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(Title(self.questID), 1, 0.82, 0)
+    -- title with the quest's level, colored like your own quests
+    local q = ns.StartsData and ns.StartsData.Quests and ns.StartsData.Quests[self.questID]
+    local level = q and q[2]
+    local c = level and level > 0 and ns.DifficultyColor and ns.DifficultyColor({ level = level })
+    GameTooltip:SetText((level and level > 0 and ("[" .. level .. "] ") or "") .. Title(self.questID),
+        c and c.r or 1, c and c.g or 0.82, c and c.b or 0)
     hoverShift = IsShiftKeyDown() and true or false
+    -- what the quest asks for, from QuestLite's bundled quest text
+    if not QuestLiteObjectiveText then
+        local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+        if load then pcall(load, "QuestLite_Text") end
+    end
+    local objective = QuestLiteObjectiveText and QuestLiteObjectiveText[self.questID]
+    if type(objective) == "string" and objective ~= "" then
+        local me = UnitName("player")
+        if me and not IsSecret(me) then objective = objective:gsub("%$[Nn]", me) end
+        GameTooltip:AddLine(objective, 0.85, 0.85, 0.85, true)
+        GameTooltip:AddLine(" ")
+    end
+    local anySynced, anyUnsynced = false, false
     for _, who in ipairs(self.who) do
-        GameTooltip:AddLine(who.colored, 1, 1, 1)
-        if hoverShift then
-            local m = members[who.name]
-            local lines = m and m.obj and m.obj[self.questID]
-            if lines and #lines > 0 then
+        if who.unsynced then
+            anyUnsynced = true
+            local sd = seen[who.name]
+            local right = (sd and sd.at and time() - sd.at > 90) and ("seen " .. Ago(sd.at)) or ""
+            GameTooltip:AddDoubleLine(who.colored, right, 1, 1, 1, 0.6, 0.6, 0.6)
+        else
+            anySynced = true
+            local lines = MemberObjectives(members[who.name], self.questID)
+            local done, total = 0, 0
+            for _, l in ipairs(lines or {}) do total = total + 1; if l.done then done = done + 1 end end
+            local right = total > 0 and (done == total and "|cff40ff40ready to turn in|r" or ("%d/%d done"):format(done, total)) or ""
+            GameTooltip:AddDoubleLine(who.colored, right, 1, 1, 1, 0.8, 0.8, 0.8)
+            if lines then
                 for _, l in ipairs(lines) do
-                    if l.done then GameTooltip:AddLine("  " .. l.text, 0.4, 1, 0.4, true)
-                    else GameTooltip:AddLine("  " .. l.text, 0.9, 0.9, 0.9, true) end
+                    if l.done then GameTooltip:AddLine("   " .. l.text, 0.45, 0.75, 0.45)
+                    else GameTooltip:AddLine("   " .. l.text, 0.9, 0.9, 0.9) end
                 end
-            else
-                GameTooltip:AddLine("  no progress shared yet", 0.6, 0.6, 0.6)
             end
         end
     end
-    GameTooltip:AddLine("Party quest", 0.6, 0.6, 0.6)
+    -- one quiet footer line
+    local extra = {}
+    if anyUnsynced and not anySynced then extra[#extra + 1] = "no QuestLite progress" end
+    GameTooltip:AddLine("|cff4da6ffParty quest|r" .. (#extra > 0 and ("|cff808080  ·  " .. table.concat(extra, "  ·  ") .. "|r") or ""), 1, 1, 1)
     GameTooltip:Show()
 end
 
@@ -398,11 +649,19 @@ function ns.PartyDebug()
     end
     if not any then out[#out + 1] = "  nothing received from party members yet (they need the same QuestLite version)" end
     if stats.secret then out[#out + 1] = "  some party data was hidden by the game" end
+    for name, sd in pairs(seen) do
+        local n = 0
+        for _ in pairs(sd.quests) do n = n + 1 end
+        out[#out + 1] = ("  %s has no QuestLite: %d of their quests found through the game"):format(name, n)
+    end
     out[#out + 1] = ("  party pins drawn: %d"):format(ns.partyPinCount or 0)
     return out
 end
 
 local lastSig
+local partyQuestMap = {} -- questID -> { colored names } (what the pins show)
+-- Party members' quests you don't have, for nameplates and mob tooltips.
+function ns.PartyQuestMap() return partyQuestMap end
 local function Draw()
     DropGoneMembers()
     -- questID -> list of { name, colored, t, loc }
@@ -411,13 +670,18 @@ local function Draw()
         local names = {}
         for name in pairs(members) do names[#names + 1] = name end
         table.sort(names)
+        for name in pairs(seen) do if not members[name] then names[#names + 1] = name end end
+        table.sort(names)
         for _, name in ipairs(names) do
-            local class = members[name].class
+            local src = members[name] or seen[name]
+            local unsynced = not members[name]
+            local class = src.class
             local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-            for id, l in pairs(members[name].quests) do
-                if l.t ~= "c" and not (ns.questByID and ns.questByID[id]) then -- objectives you don't have
+            for id, l in pairs(src.quests) do
+                -- objectives you don't have; never turn-ins
+                if l.t ~= "c" and not (ns.questByID and ns.questByID[id]) then
                     if not byQuest[id] then byQuest[id] = {}; order[#order + 1] = id end
-                    table.insert(byQuest[id], { name = name, t = l.t, loc = l, color = c, class = class,
+                    table.insert(byQuest[id], { name = name, t = l.t, loc = l, color = c, class = class, unsynced = unsynced,
                         colored = c and ("|c" .. c.colorStr .. name .. "|r") or name })
                     parts[#parts + 1] = ("%s:%d:%d:%.3f:%.3f:%s"):format(name, id, l.mapID, l.x, l.y, l.t)
                 end
@@ -429,6 +693,14 @@ local function Draw()
     local sig = table.concat(parts, "|")
     if sig == lastSig then return end
     lastSig = sig
+    -- party quests changed: nameplates re-check their mobs
+    partyQuestMap = {}
+    for _, id in ipairs(order) do
+        local names = {}
+        for _, w in ipairs(byQuest[id]) do names[#names + 1] = w.colored end
+        partyQuestMap[id] = names
+    end
+    if ns.OnPartyQuestsChanged then ns.Safe("party mobs", ns.OnPartyQuestsChanged) end
     Clear()
     for _, id in ipairs(order) do
         local who = byQuest[id]
@@ -492,9 +764,114 @@ f:SetScript("OnEvent", function(_, event, ...)
     end
 end)
 
+-- Scan non-QuestLite members: a few seconds after the group changes (synced
+-- members answer first), when a party member's quest log changes, and every
+-- 20 seconds as a fallback.
+local scanQueued = false
+local function QueueScan(delay)
+    if scanQueued then return end
+    scanQueued = true
+    C_Timer.After(delay or 3, function()
+        scanQueued = false
+        ns.Safe("party scan", ScanUnsynced)
+    end)
+end
+local scanEvents = CreateFrame("Frame")
+scanEvents:RegisterEvent("GROUP_ROSTER_UPDATE")
+scanEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
+pcall(scanEvents.RegisterEvent, scanEvents, "UNIT_QUEST_LOG_CHANGED")
+scanEvents:SetScript("OnEvent", function(_, event, unit)
+    if event == "UNIT_QUEST_LOG_CHANGED" then
+        if type(unit) == "string" and unit:find("^party") then QueueScan(1) end
+    else
+        QueueScan(6)
+    end
+end)
+if C_Timer.NewTicker then C_Timer.NewTicker(20, function() if InParty() then QueueScan(0) end end) end
+
 -- Our quests or their locations changed: share; your own log changed: redraw
 -- (a quest you just picked up stops showing as a party pin).
 ns.onRebuild[#ns.onRebuild + 1] = function()
     QueueSend(false)
     QueueDraw()
+end
+
+---------------------------------------------------------------------------
+-- Party loot hint: item tooltips say which party members still need the item
+-- for a quest (from the objective progress they share, e.g. "Feed Satchel: 3/6").
+---------------------------------------------------------------------------
+local function Escape(s) return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
+
+function ns.PartyNeedsItem(itemName)
+    local out = {}
+    if not (itemName and itemName ~= "" and not IsSecret(itemName)) then return out end
+    local pattern = "^" .. Escape(itemName) .. ":%s*(%d+)%s*/%s*(%d+)"
+    for name, m in pairs(members) do
+        for questID in pairs(m.prog or {}) do
+            for _, l in ipairs(MemberObjectives(m, questID) or {}) do
+                if l.have and not l.done and l.name == itemName then
+                    local c = m.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.class]
+                    out[#out + 1] = { name = name, have = l.have, need = l.need,
+                        colored = c and ("|c" .. c.colorStr .. name .. "|r") or name }
+                end
+            end
+        end
+    end
+    return out
+end
+
+if TooltipDataProcessor and Enum.TooltipDataType and Enum.TooltipDataType.Item then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+        ns.Safe("party loot hint", function()
+            if not (Enabled() and ns.db.partyLootHint and InParty()) then return end
+            local id = data and data.id
+            if type(id) ~= "number" or IsSecret(id) then return end
+            local itemName = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or (GetItemInfo and GetItemInfo(id))
+            for _, who in ipairs(ns.PartyNeedsItem(itemName)) do
+                tt:AddLine(("%s needs this (%s/%s)"):format(who.colored, who.have, who.need), 1, 0.82, 0)
+            end
+        end)
+    end)
+end
+
+-- A synced party member's progress on a quest, as one short line
+-- ("Hyena Hide: 4/6, Mottled Boar: 2/8"), or "ready to turn in". nil if they
+-- don't run QuestLite (or haven't sent this quest).
+function ns.PartyMemberProgress(name, questID)
+    local m = members[name]
+    local objs = m and MemberObjectives(m, questID)
+    if not objs or #objs == 0 then return nil end
+    local parts, allDone = {}, true
+    for _, o in ipairs(objs) do
+        if not o.done then allDone = false end
+        parts[#parts + 1] = o.done and ("|cff808080" .. o.text .. "|r") or o.text
+    end
+    if allDone then return "|cff40ff40ready to turn in|r" end
+    return table.concat(parts, ", ")
+end
+
+-- For the window's Party tab.
+function ns.PartyStatus()
+    local list = {}
+    for name, st in pairs(stats.from) do
+        local m = members[name]
+        local c = m and m.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.class]
+        list[#list + 1] = { colored = c and ("|c" .. c.colorStr .. name .. "|r") or name, count = st.count,
+            ago = math.floor(GetTime() - st.at) }
+    end
+    for name, sd in pairs(seen) do
+        if not stats.from[name] then
+            local c = sd.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[sd.class]
+            local n = 0
+            for _ in pairs(sd.quests) do n = n + 1 end
+            list[#list + 1] = { colored = c and ("|c" .. c.colorStr .. name .. "|r") or name, count = n, unsynced = true,
+                seenAgo = sd.at and time() - sd.at > 90 and Ago(sd.at) or nil }
+        end
+    end
+    table.sort(list, function(a, b) return a.colored < b.colored end)
+    return {
+        enabled = Enabled() and true or false, inParty = InParty() and true or false,
+        sent = stats.sent or 0, sentAgo = stats.sentAt and math.floor(GetTime() - stats.sentAt) or nil,
+        throttled = stats.throttled or 0, failed = stats.failed, members = list,
+    }
 end

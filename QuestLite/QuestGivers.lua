@@ -10,6 +10,7 @@
 local ADDON, ns = ...
 local HBDPins = LibStub and LibStub("HereBeDragons-Pins-2.0", true)
 local DATA = ns.StartsData
+local function IsSecret(v) return ns.IsSecret and ns.IsSecret(v) end
 if not HBDPins or not DATA then return end
 
 local REF = ADDON .. "-givers"
@@ -73,10 +74,34 @@ end
 local function QName(id)
     local t = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)
     if not t or t == "" or (ns.IsSecret and ns.IsSecret(t)) then t = DATA.Quests[id] and DATA.Quests[id][1] end
+    if not t and ns.ChainName then t = ns.ChainName(id) end
     return t and ('"' .. t .. '"') or ("quest " .. id)
 end
 
 -- returns available, trivial, reason (why it's hidden, in plain words)
+-- Quests whose only givers stand in the other faction's capital (no race
+-- flag in the data, but you can't walk in and take them).
+local CAPITAL = { [1453] = "A", [1455] = "A", [1457] = "A", [1454] = "H", [1456] = "H", [1458] = "H" }
+local enemyOnly -- questID -> "A"/"H" when every start is in that side's capital
+local function EnemyCapitalOnly(id)
+    if not enemyOnly then
+        enemyOnly = {}
+        local side = {}
+        for mapID, entries in pairs(DATA.Starts) do
+            local c = CAPITAL[mapID]
+            for i = 1, #entries, 3 do
+                local qid = entries[i]
+                if side[qid] == nil then side[qid] = c or false
+                elseif side[qid] ~= c then side[qid] = false end
+            end
+        end
+        for qid, c in pairs(side) do if c then enemyOnly[qid] = c end end
+    end
+    local c = enemyOnly[id]
+    return c and player.faction and c ~= player.faction
+end
+ns.ResetCapitalCheck = function() enemyOnly = nil end
+
 local function Available(id)
     local q = DATA.Quests[id]
     if not q then return false, false, "not in QuestLite's data" end
@@ -88,6 +113,7 @@ local function Available(id)
     if races and not Has(races, player.race) then return false, false, "not for your race" end
     if classes and not Has(classes, player.class) then return false, false, "not for your class" end
     if faction and player.faction and faction ~= player.faction then return false, false, "other faction" end
+    if EnemyCapitalOnly(id) then return false, false, "other faction" end
     if preGroup then for _, p in ipairs(preGroup) do if not Done(p) then return false, false, "requires " .. QName(p) .. " first" end end end
     if preSingle then
         local any = false
@@ -163,8 +189,46 @@ local function ObjectiveText(id)
     return t
 end
 
+-- Quests that start from a dropped item: the usual "!" with a small bag in the corner.
+local BAG = "Interface\\Icons\\INV_Misc_Bag_08"
+local bags = {} -- pin -> its bag texture
+local function SetDropBadge(pin, on)
+    local bag = bags[pin]
+    if on and not bag then
+        bag = pin:CreateTexture(nil, "OVERLAY")
+        local w = pin:GetWidth() or SIZE
+        bag:SetSize(w * 0.6, w * 0.6)
+        bag:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", 3, -3)
+        bag:SetTexture(BAG)
+        bag:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        bags[pin] = bag
+    end
+    if bag then bag:SetShown(on and true or false) end
+end
+ns.GiverPinHasBag = function(pin) return bags[pin] ~= nil and bags[pin]:IsShown() end
+
 local hovered, shiftShown
+local function FillDrop(self)
+    local q = QuestLiteDropQuests and QuestLiteDropQuests[self.questID]
+    if not q then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    local c = ns.DifficultyColor({ level = q[2] })
+    GameTooltip:SetText(("[%d] %s"):format(q[2], q[1]), c.r, c.g, c.b)
+    local item = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(q[4])) or "an item"
+    GameTooltip:AddLine("|T" .. BAG .. ":0|t Starts from " .. item .. (q[10] ~= "" and (", dropped by " .. q[10]) or ", dropped by mobs around here"), 1, 0.82, 0, true)
+    if ns.PlayerQuestState().level < (q[3] or 0) then GameTooltip:AddLine(("Requires level %d to start"):format(q[3]), 1, 0.3, 0.3) end
+    shiftShown = IsShiftKeyDown() and true or false
+    if shiftShown then
+        local ok, t = pcall(ObjectiveText, self.questID)
+        GameTooltip:AddLine(" ")
+        if ok and t then GameTooltip:AddLine(t, 1, 1, 1, true)
+        else GameTooltip:AddLine("No objective text for this quest.", 0.6, 0.6, 0.6, true) end
+    end
+    GameTooltip:Show()
+end
+
 local function Fill(self)
+    if self.drop then return FillDrop(self) end
     local q = DATA.Quests[self.questID]
     if not q then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -173,6 +237,7 @@ local function Fill(self)
     GameTooltip:SetText(("[%d] %s"):format(q[2] or 0, title or q[1]), c.r, c.g, c.b)
     GameTooltip:AddLine("Available quest", 1, 0.82, 0)
     if self.trivial then GameTooltip:AddLine("Low level", 0.6, 0.6, 0.6) end
+    if ns.AddChainLines then ns.AddChainLines(GameTooltip, self.questID) end
     shiftShown = IsShiftKeyDown() and true or false
     if shiftShown then
         local ok, t = pcall(ObjectiveText, self.questID)
@@ -230,12 +295,76 @@ local function Acquire()
     return pin
 end
 
+-- Minimap "!" for the zone you're in (OneForAll draws its own, so not with it)
+local MREF = ADDON .. "-givers-minimap"
+local miniPool, miniPlaced = {}, {}
+local function MiniEnabled()
+    return Enabled() and ns.db.giverMinimap and not (ns.OneForAllLoaded and ns.OneForAllLoaded())
+end
+local function MiniAcquire()
+    local pin = table.remove(miniPool)
+    if not pin then
+        pin = CreateFrame("Button", nil, Minimap)
+        pin:SetSize(14, 14)
+        pin.icon = pin:CreateTexture(nil, "ARTWORK")
+        pin.icon:SetAllPoints()
+        if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("QuestNormal") then
+            pin.icon:SetAtlas("QuestNormal")
+        else
+            pin.icon:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
+        end
+        pin:SetScript("OnEnter", OnEnter)
+        pin:SetScript("OnLeave", OnLeave)
+    end
+    return pin
+end
+local function PlayerZone()
+    local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if not map or IsSecret(map) then return end
+    local guard = 0
+    while map and guard < 5 do
+        local info = C_Map.GetMapInfo(map)
+        if not info then return end
+        if info.mapType == (Enum and Enum.UIMapType and Enum.UIMapType.Zone or 3) then return map end
+        map = info.parentMapID
+        guard = guard + 1
+    end
+end
+local function DrawMinimap(list)
+    local zone = MiniEnabled() and PlayerZone()
+    local want = {}
+    for _, e in ipairs(zone and list or {}) do
+        if e[1] == zone then
+            local key = ("%s%d:%.3f:%.3f"):format(e[6] and "d" or "", e[2], e[3], e[4])
+            want[key] = true
+            local pin = miniPlaced[key]
+            if not pin then
+                pin = MiniAcquire()
+                miniPlaced[key] = pin
+                HBDPins:AddMinimapIconMap(MREF, pin, e[1], e[3], e[4], true, false)
+            end
+            pin.questID, pin.trivial, pin.drop = e[2], e[5], e[6]
+            pin.icon:SetDesaturated(e[5])
+            SetDropBadge(pin, e[6])
+        end
+    end
+    for key, pin in pairs(miniPlaced) do
+        if not want[key] then
+            HBDPins:RemoveMinimapIcon(MREF, pin)
+            pin:Hide()
+            miniPool[#miniPool + 1] = pin
+            miniPlaced[key] = nil
+        end
+    end
+end
+
 local placed = {} -- key -> pin currently on the map
 local function Clear()
     HBDPins:RemoveAllWorldMapIcons(REF)
     for pin in pairs(active) do pin:Hide(); pool[#pool + 1] = pin end
     wipe(active)
     wipe(placed)
+    DrawMinimap({})
     ns.giverCount = 0
 end
 
@@ -264,24 +393,46 @@ local function Draw()
             end
         end
     end
+    -- quests that start from an item a mob drops: pinned where it drops ("!" with a bag)
+    if ns.db.dropPins ~= false then ns.Safe("drop quest pins", function()
+        if not QuestLiteDropQuests then
+            local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+            if load then pcall(load, "QuestLite_Text") end
+        end
+        local player = ns.PlayerQuestState()
+        for qid, q in pairs(QuestLiteDropQuests or {}) do
+            if q[7] and q[7] > 0 and ns.DropAvailable and ns.DropAvailable(qid, q, player) then
+                local trivial = Trivial(qid, q[2])
+                if not trivial or showTrivial then
+                    list[#list + 1] = { q[7], qid, q[8] / 1000, q[9] / 1000, trivial, true }
+                    parts[#parts + 1] = "d" .. qid
+                end
+            end
+        end
+    end) end
+    parts[#parts + 1] = tostring(MiniEnabled() and PlayerZone())
     local sig = table.concat(parts, ",")
     if sig == lastSig then return end -- nothing changed: no redraw, no flicker
     lastSig = sig
+    ns.Safe("minimap quest givers", DrawMinimap, list)
     -- Update in place: keep pins that are still wanted, add new ones, and
     -- remove only the ones that went away (no full redraw, no blink).
     local want = {}
     ns.giverCount = 0
     for _, e in ipairs(list) do
-        local key = ("%d:%d:%.3f:%.3f"):format(e[2], e[1], e[3], e[4])
+        local key = ("%s%d:%d:%.3f:%.3f"):format(e[6] and "d" or "", e[2], e[1], e[3], e[4])
         want[key] = true
         local pin = placed[key]
         if not pin then
             pin = Acquire()
             placed[key] = pin
-            HBDPins:AddWorldMapIconMap(REF, pin, e[1], e[3], e[4], HBD_PINS_WORLDMAP_SHOW_PARENT)
+            -- one bad spot (a map the game can't place) must not stop the rest
+            local ok, err = pcall(HBDPins.AddWorldMapIconMap, HBDPins, REF, pin, e[1], e[3], e[4], HBD_PINS_WORLDMAP_SHOW_PARENT)
+            if not ok then ns.Safe("quest giver pin on map " .. tostring(e[1]), error, err, 0) end
         end
-        pin.questID, pin.trivial = e[2], e[5]
+        pin.questID, pin.trivial, pin.drop = e[2], e[5], e[6]
         pin.icon:SetDesaturated(e[5])
+        pcall(SetDropBadge, pin, e[6])
         ns.giverCount = ns.giverCount + 1
     end
     for key, pin in pairs(placed) do
@@ -305,9 +456,15 @@ local function QueueDraw()
     end)
 end
 
+-- New quests were added to the data (learned or shared): redraw givers.
+function ns.QuestDataChanged()
+    stateDirty = true
+    QueueDraw()
+end
+
 local f = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED",
-                     "PLAYER_LEVEL_UP", "MINIMAP_UPDATE_TRACKING", "SKILL_LINES_CHANGED" }) do
+                     "PLAYER_LEVEL_UP", "MINIMAP_UPDATE_TRACKING", "SKILL_LINES_CHANGED", "ZONE_CHANGED_NEW_AREA" }) do
     f:RegisterEvent(e)
 end
 f:SetScript("OnEvent", function() stateDirty = true; QueueDraw() end)
@@ -315,8 +472,9 @@ f:SetScript("OnEvent", function() stateDirty = true; QueueDraw() end)
 -- Option toggled
 local lastOption
 ns.onRebuild[#ns.onRebuild + 1] = function()
-    if ns.db and ns.db.questGivers ~= lastOption then
-        lastOption = ns.db.questGivers
+    local now = ns.db and (tostring(ns.db.questGivers) .. tostring(ns.db.giverMinimap) .. tostring(ns.db.dropPins))
+    if now ~= lastOption then
+        lastOption = now
         QueueDraw()
     end
 end
@@ -339,20 +497,88 @@ local function OnUnitTooltip(tooltip, data)
         local _, unit = tooltip:GetUnit()
         if unit and not (ns.IsSecret and ns.IsSecret(unit)) then guid = UnitGUID(unit) end
     end
-    local list = DATA.Givers[NPCFromGUID(guid) or 0]
+    local npc = NPCFromGUID(guid) or 0
+    ns.Safe("drop quests", ns.AddDropQuestLines, tooltip, npc)
+    local list = DATA.Givers[npc]
     if not list then return end
     if stateDirty or not completed then RefreshState() end
     local showTrivial, shift = ShowTrivial(), IsShiftKeyDown()
     unitShift = shift and true or false
+    ns.AddGiverLines(tooltip, list, shift, showTrivial)
+end
+
+-- Mobs that drop an item that starts a quest: "Drops Sharptalon's Claw,
+-- starts [30] Sharptalon's Claw", if you can still take that quest.
+local function Has(list, v) for _, x in ipairs(list) do if x == v then return true end end return false end
+-- Can you still take a quest that starts from a dropped item?
+local function DropAvailable(qid, q, player)
+    if not q then return false end
+    if C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(qid) then return false end
+    if C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(qid) then return false end
+    if q[5] and player.race and not Has(q[5], player.race) then return false end
+    if q[6] and player.class and not Has(q[6], player.class) then return false end
+    return true
+end
+ns.DropAvailable = DropAvailable
+
+function ns.AddDropQuestLines(tooltip, npc)
+    if not QuestLiteDropBy then
+        local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+        if load then pcall(load, "QuestLite_Text") end
+    end
+    local list = QuestLiteDropBy and QuestLiteDropBy[npc]
+    if not list then return end
+    local player = ns.PlayerQuestState()
     local first = true
+    for _, qid in ipairs(list) do
+        local q = QuestLiteDropQuests[qid]
+        if DropAvailable(qid, q, player) then
+            local item = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(q[4])) or q[1]
+            local have = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(q[4]) or 0
+            local line = ("|TInterface\\GossipFrame\\AvailableQuestIcon:0|t Drops %s: starts [%d] %s"):format(
+                item, q[2], q[1])
+            if not ns.TooltipHas(tooltip, line) then
+                if first then tooltip:AddLine(" "); first = false end
+                local c = ns.DifficultyColor({ level = q[2] })
+                if player.level < (q[3] or 0) then c = { r = 1, g = 0.3, b = 0.3 } end
+                tooltip:AddLine(line, c.r, c.g, c.b, true)
+                if type(have) == "number" and not IsSecret(have) and have > 0 then
+                    tooltip:AddLine("   You already have it: use it to start the quest", 0.4, 1, 0.4)
+                elseif player.level < (q[3] or 0) then
+                    tooltip:AddLine(("   Requires level %d to start"):format(q[3]), 1, 0.3, 0.3)
+                end
+            end
+        end
+    end
+end
+
+-- Quest lines for a quest giver (NPC tooltips and minimap blips). Skips lines
+-- that are already there, so a tooltip processed twice doesn't double up.
+function ns.AddGiverLines(tooltip, list, shift, showTrivial)
+    local first = true
+    local seen = {}
     for _, id in ipairs(list) do
         local ok, trivial = Available(id)
-        if ok and (not trivial or showTrivial) then
-            local q = DATA.Quests[id]
+        local q = DATA.Quests[id]
+        local line = q and ("|TInterface\\GossipFrame\\AvailableQuestIcon:0|t [%d] %s"):format(q[2] or 0, q[1])
+        -- already listed (by QuestLite on an earlier pass, or by OneForAll):
+        -- keep just the objectives when Shift is down
+        if ok and (not trivial or showTrivial) and not seen[id] and ns.TooltipHasQuest(tooltip, q[1]) then
+            seen[id] = true
+            if shift and not ns.TooltipHas(tooltip, q[1] .. ":") then
+                local okText, t = pcall(ObjectiveText, id)
+                if okText and t then
+                    tooltip:AddLine(q[1] .. ":", 1, 0.82, 0)
+                    tooltip:AddLine(t, 1, 1, 1, true)
+                end
+            end
+        end
+        if ok and (not trivial or showTrivial) and not seen[id] then
+            seen[id] = true
             if first then tooltip:AddLine(" "); first = false end
             local c = ns.DifficultyColor({ questID = id, level = q[2] })
             if trivial then c = { r = 0.6, g = 0.6, b = 0.6 } end
-            tooltip:AddLine(("|TInterface\\GossipFrame\\AvailableQuestIcon:0|t [%d] %s"):format(q[2] or 0, q[1]), c.r, c.g, c.b)
+            tooltip:AddLine(line, c.r, c.g, c.b)
             if shift then
                 local okText, t = pcall(ObjectiveText, id)
                 if okText and t then tooltip:AddLine(t, 1, 1, 1, true)
@@ -367,6 +593,70 @@ if TooltipDataProcessor and Enum.TooltipDataType then
         ns.Safe("npc tooltip", OnUnitTooltip, tt, data)
     end)
 end
+
+---------------------------------------------------------------------------
+-- Minimap blips: hovering a quest giver on the minimap (the game's tracking,
+-- OneForAll's, anyone's) lists the quests that NPC has for you, by name;
+-- Shift adds their objectives.
+---------------------------------------------------------------------------
+local giverByName
+local function GiverByName()
+    if giverByName then return giverByName end
+    if not QuestLiteNPCNames then
+        local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+        if load then pcall(load, "QuestLite_Text") end
+    end
+    if not QuestLiteNPCNames then return nil end
+    giverByName = {}
+    for npc in pairs(DATA.Givers or {}) do
+        local name = QuestLiteNPCNames[npc]
+        if name then
+            giverByName[name] = giverByName[name] or {}
+            table.insert(giverByName[name], npc)
+        end
+    end
+    return giverByName
+end
+ns.ResetGiverNames = function() giverByName = nil end
+
+local minimapText, minimapShift, inMinimapHook
+local function OnMinimapText(tt, text)
+    if inMinimapHook or tt ~= GameTooltip or not (ns.db and ns.db.tooltip) then return end
+    if type(text) ~= "string" or IsSecret(text) then return end
+    local owner = tt:GetOwner()
+    if owner ~= Minimap and not (owner and owner.GetParent and owner:GetParent() == Minimap) then return end
+    local names = GiverByName()
+    if not names then return end
+    if stateDirty or not completed then RefreshState() end
+    local list, seen = {}, {}
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+        local clean = line:gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""):gsub("%s+$", "")
+        for _, npc in ipairs(names[clean] or {}) do
+            for _, id in ipairs(DATA.Givers[npc] or {}) do
+                if not seen[id] then seen[id] = true; list[#list + 1] = id end
+            end
+        end
+    end
+    if #list == 0 then minimapText = nil return end
+    minimapText = text
+    minimapShift = IsShiftKeyDown() and true or false
+    ns.AddGiverLines(tt, list, minimapShift, ShowTrivial())
+    tt:Show()
+end
+hooksecurefunc(GameTooltip, "SetText", function(tt, text) ns.Safe("minimap tooltip", OnMinimapText, tt, text) end)
+
+-- Shift pressed or released over a minimap blip: redraw it.
+local minimapWatch = CreateFrame("Frame")
+minimapWatch:SetScript("OnUpdate", function()
+    if not minimapText then return end
+    if not GameTooltip:IsShown() or GameTooltip:GetOwner() ~= Minimap and not (GameTooltip:GetOwner() and GameTooltip:GetOwner():GetParent() == Minimap) then
+        minimapText = nil
+        return
+    end
+    if (IsShiftKeyDown() and true or false) ~= minimapShift then
+        GameTooltip:SetText(minimapText) -- our hook adds the quests again
+    end
+end)
 
 -- Pressing/releasing Shift while a unit tooltip is up redraws it.
 local unitWatch = CreateFrame("Frame")
@@ -409,10 +699,60 @@ local function AddStatus(tooltip, data)
     if not state then return end
     local c = STATUS_COLOR[state]
     tooltip:AddLine(text, c[1], c[2], c[3], true)
+    if ns.AddChainLines then ns.AddChainLines(tooltip, id) end
 end
 
 if TooltipDataProcessor and Enum.TooltipDataType and Enum.TooltipDataType.Quest then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Quest, function(tt, data)
         ns.Safe("quest link tooltip", AddStatus, tt, data)
     end)
+end
+
+---------------------------------------------------------------------------
+-- "Where should I quest next?": zones ranked by quests you can pick up now
+---------------------------------------------------------------------------
+function ns.AvailableByZone()
+    RefreshState()
+    local zones = {}
+    for mapID, entries in pairs(DATA.Starts) do
+        local z
+        local seen = {}
+        for i = 1, #entries, 3 do
+            local id = entries[i]
+            if not seen[id] then
+                seen[id] = true
+                local ok, trivial = Available(id)
+                local lvl0 = DATA.Quests[id] and DATA.Quests[id][2] or 0
+                -- not grey, and not red (more than 4 levels above you)
+                if ok and not trivial and lvl0 <= player.level + 4 then
+                    z = z or { mapID = mapID, count = 0, min = 999, max = 0, ids = {} }
+                    z.count = z.count + 1
+                    z.ids[#z.ids + 1] = id
+                    local lvl = DATA.Quests[id][2] or 0
+                    if lvl > 0 then
+                        if lvl < z.min then z.min = lvl end
+                        if lvl > z.max then z.max = lvl end
+                    end
+                end
+            end
+        end
+        if z then zones[#zones + 1] = z end
+    end
+    table.sort(zones, function(a, b)
+        if a.count ~= b.count then return a.count > b.count end
+        return a.mapID < b.mapID
+    end)
+    return zones
+end
+
+-- For the dungeon quest panel: availability of one quest (state refreshed first).
+function ns.QuestAvailability(id)
+    if stateDirty or not completed then RefreshState() end
+    if not DATA.Quests[id] then return nil end
+    return Available(id)
+end
+
+function ns.PlayerQuestState()
+    if stateDirty or not completed then RefreshState() end
+    return player, completed
 end

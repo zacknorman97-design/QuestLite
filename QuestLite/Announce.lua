@@ -1,7 +1,9 @@
 -- Announce quest progress to party chat (all off by default).
 --   announceProgress  every objective step   "QuestLite: Kobold Vermin slain: 4/10 (Kobold Camp)"
 --   announceObjDone   finished objectives    "QuestLite: Kobold Vermin slain: 10/10 (Kobold Camp) - done"
---   announceComplete  whole quest finished   "QuestLite: [5] Kobold Camp - complete!"
+--   announceComplete  whole quest finished   "QuestLite: [Kobold Camp] - complete!"
+--   announceStarter   looted a quest starter "QuestLite: looted [Sharptalon's Claw], it starts [Sharptalon's Claw]"
+-- Quest names in these lines are clickable quest links.
 -- Party only (never raid/instance chat), and messages are spaced out so a
 -- burst of kills can't trip the chat throttle.
 
@@ -32,6 +34,23 @@ local function Say(msg)
     end
 end
 
+-- A clickable quest link for chat. The game's own link when it has one (quests
+-- in your log or seen before), else one built the same way. Plain text if
+-- anything about it is off, so a message is never dropped over its link.
+local function QuestLink(questID, title, level)
+    if GetQuestLink then
+        local ok, link = pcall(GetQuestLink, questID)
+        if ok and type(link) == "string" and not (ns.IsSecret and ns.IsSecret(link)) and link:find("|Hquest:", 1, true) then
+            return link
+        end
+    end
+    local name = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
+    if type(name) ~= "string" or name == "" or (ns.IsSecret and ns.IsSecret(name)) then name = title end
+    if type(name) ~= "string" or name == "" or name:find("[|%[%]]") then return title or "?" end
+    return ("|cffffff00|Hquest:%d:%d|h[%s]|h|r"):format(questID, tonumber(level) or -1, name)
+end
+ns.QuestChatLink = QuestLink
+
 local function Snapshot()
     local snap = {}
     for _, q in ipairs(ns.quests) do
@@ -60,14 +79,14 @@ local function Check()
                     local was, is = before[i] or 0, now[q.questID][i] or 0
                     if is > was and o.text and not quiet then
                         if o.finished and (db.announceObjDone or db.announceProgress) then
-                            Say(o.text .. " (" .. q.title .. ") - done")
+                            Say(o.text .. " (" .. QuestLink(q.questID, q.title, q.level) .. ") - done")
                         elseif db.announceProgress then
-                            Say(o.text .. " (" .. q.title .. ")")
+                            Say(o.text .. " (" .. QuestLink(q.questID, q.title, q.level) .. ")")
                         end
                     end
                 end
                 if q.complete and not before.complete and db.announceComplete then
-                    Say(q.tag .. q.title .. " - complete!")
+                    Say(QuestLink(q.questID, q.title, q.level) .. " - complete!")
                 end
             end
         end
@@ -77,3 +96,68 @@ local function Check()
 end
 
 ns.onRebuild[#ns.onRebuild + 1] = Check
+
+-- Auto-share: share a quest with the party when you accept it (optional).
+local share = CreateFrame("Frame")
+share:RegisterEvent("QUEST_ACCEPTED")
+share:SetScript("OnEvent", function(_, _, questID)
+    local db = ns.db
+    if not (db and db.autoShare and questID) then return end
+    if not (IsInGroup(LE_PARTY_CATEGORY_HOME) and not IsInRaid(LE_PARTY_CATEGORY_HOME)) then return end
+    C_Timer.After(0.5, function()
+        ns.Safe("auto-share", function()
+            if C_QuestLog.IsPushableQuest and not C_QuestLog.IsPushableQuest(questID) then return end
+            if C_QuestLog.SetSelectedQuest then C_QuestLog.SetSelectedQuest(questID) end
+            if QuestLogPushQuest then QuestLogPushQuest() end
+        end)
+    end)
+end)
+
+---------------------------------------------------------------------------
+-- Quest starters: tell the party when you loot an item that starts a quest
+-- (counted in your bags, so it works however the item arrives).
+---------------------------------------------------------------------------
+local starterOf -- itemID -> questID
+local counts = {}
+local function Starters()
+    if starterOf then return starterOf end
+    if not QuestLiteDropQuests then
+        local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+        if load then pcall(load, "QuestLite_Text") end
+    end
+    if not QuestLiteDropQuests then return nil end
+    starterOf = {}
+    for qid, q in pairs(QuestLiteDropQuests) do starterOf[q[4]] = qid end
+    return starterOf
+end
+
+local function Count(itemID)
+    local n = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID) or 0
+    if ns.IsSecret and ns.IsSecret(n) then return nil end
+    return n
+end
+
+local function CheckStarters(silent)
+    local map = Starters()
+    if not map then return end
+    for itemID, qid in pairs(map) do
+        local n = Count(itemID)
+        if n then
+            local before = counts[itemID]
+            counts[itemID] = n
+            if not silent and before and n > before and ns.db and ns.db.announceStarter
+                and not (C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(qid)) then
+                local q = QuestLiteDropQuests[qid]
+                local link = C_Item and C_Item.GetItemInfo and select(2, C_Item.GetItemInfo(itemID))
+                Say(("looted %s, it starts %s"):format(link or ("[" .. q[1] .. "]"), QuestLink(qid, q[1], q[2])))
+            end
+        end
+    end
+end
+
+local starters = CreateFrame("Frame")
+starters:RegisterEvent("PLAYER_ENTERING_WORLD")
+starters:RegisterEvent("BAG_UPDATE_DELAYED")
+starters:SetScript("OnEvent", function(_, event)
+    ns.Safe("quest starters", CheckStarters, event == "PLAYER_ENTERING_WORLD")
+end)

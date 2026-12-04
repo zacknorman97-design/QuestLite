@@ -1,80 +1,99 @@
 # QuestLite
 
-**Questie-style quest help for WoW: Forever, without the database.**
+**Questie-style quest help for WoW: Forever, built to stay light.**
 
-QuestLite gives you a zone-grouped quest tracker, objective markers and areas on the map, and a handful of quality-of-life touches, all built from the game's own quest data. There is no quest database to load, so it stays light on memory and plays nicely next to OpenMap.
+QuestLite gives you a zone-grouped quest tracker, objective markers and areas on the map, quest givers for every zone, and a window that tells you where to level, what to grab before a dungeon, and what your class and reputation quests are. It uses the game's own quest data wherever it can and loads its extra data only when you need it, so it stays light on memory and plays nicely next to OpenMap.
 
-It is designed to feel like part of the default UI: the tracker uses Forever's own fonts, colors and header art.
+It's designed to feel like part of the default UI: Forever's own fonts, colors and art throughout.
 
-## Features
+## The QuestLite window
 
-### Quest tracker
-- Quests grouped by zone: class quests always on top, then your current zone, then the rest nearest first (or by level or name), with profession quests at the bottom
-- Zone headers colored by the difficulty of their highest-level quest
-- Ready-to-turn-in quests sorted to the top with a green check and turn-in text; collapsed zones show a check when something inside is ready
-- `[2] [37] Quest Name`: party members on the quest, the same way Forever's quest log shows it
-- Hover a quest for its full objective text, progress and which party members have it
-- Click a quest to open it in the quest log and move the map to it
-- Right-click a quest: untrack, focus, show/hide its map area, share, abandon. **Shift-right-click shares it** straight away
-- **Quest item buttons** next to quests that have a usable item (click to use, Shift-click to link)
-- Quest log capacity in the title, e.g. (38/40), orange when nearly full and red when full
-- Failed quests say so, and quests that cost gold show what you have toward what is needed
-- Too-high (red) quests sink to the bottom of their zone, and zones with nothing but too-high quests move down the list
-- Right-click a zone: collapse, untrack all, **abandon all quests in the zone**
-- Sort quests by level, name or progress; hide finished objectives
-- Ctrl-drag to move, drag the corner to resize, mouse wheel to scroll
-- Text size, zone header size and backing, background opacity, width and height are all adjustable
+Open it with `/ql`, the minimap button, or the tracker's right-click menu. Six tabs, resizable, and it remembers where you were.
 
-### Map
-- Objective markers that show what you need to do: skull (kill), bag (collect), gear (use/interact), scroll (explore), with the quest level underneath in its difficulty color (42+ for elite)
+- **Where to Level:** zones ranked by how many quests you can pick up right now (no grey or red ones), with how many quest chains start there and which lead to dungeon quests or an attunement. Click a zone for its quests, or its map icon to open it on the map
+- **Quests near me:** everything you can pick up within 500 yards, nearest first
+- **Dungeon Prep:** the quests for each dungeon at your level, grouped by what you do: Before you go (pickups outside, with their zones), Pick up inside, In your quest log, and Not yet. Each line says what to do ("Talk to...", "Loot Damp Note from..."), with a Show on map button
+- **Reputation:** factions sorted by how much reputation you can earn right now, your standing with a goal ("+4,350, enough for Honored"), and repeatable turn-ins with how many of the items you're carrying
+- **Class Quests:** what to do next for your class, your class quests grouped by level with what they unlock (Defensive Stance, totems, Bear Form, the paladin and warlock mounts...), and a chat alert when you level into a new one
+- **Party:** party sync status and options
+- **Settings:** every option, grouped by where it shows up
+- **Quest search:** a search box at the top of the window finds quests by name, quest giver or the mob that drops the starter, and by objective text if you tick it
+- **Quest details:** click any quest for what to do next, where the chain starts, where to pick it up and turn it in (each with a map button), its objectives, its whole chain and its rewards. Hover a reward for the full item, Shift-click to link it, Ctrl-click to preview it
+- **Tags:** [43D] means you have to go inside the dungeon; [40+] means group content (elite mobs, or right outside a dungeon)
+
+## Quest tracker
+
+- Quests grouped by zone: class quests on top, then your current zone, then the rest nearest first (or by level or name)
+- Ready-to-turn-in quests on top with a green check; zone headers colored by difficulty
+- `[2] [37] Quest Name`: party members on the quest, like Forever's quest log
+- Hover a quest for its objectives, progress, rewards, chain and which party members have it (with their progress if they run QuestLite)
+- Right-click a quest to untrack, focus, show or hide its area, share or abandon. Shift-right-click shares it straight away
+- Quest item buttons, plus a key binding that uses your focused or nearest quest's item
+- Timed quests count down; other zones can collapse by themselves
+- Quest log capacity in the title, failed quests marked, too-high quests sink to the bottom
+- Move, resize, and adjust text size, colors and opacity
+
+## Map
+
+- Objective markers: skull (kill), bag (collect), gear (use), scroll (explore), with the quest level underneath
 - Shaded objective areas for **all** your quests, not just the tracked one
-- Turn map layers on and off from Blizzard's map filter menu (the spyglass at the top right of the map), including OpenMap's townsfolk
-- Click a marker to open the quest; right-click to hide or show its area. Hover a shaded area to see which quest it belongs to
-- **Party members' quests on your map.** If your party members run QuestLite too, objectives for quests they have and you don't show up as smaller pins with that player's class icon in a class-colored ring. Hover to see who has it
-- Turn-in markers (?) for quests that are ready to hand in: one per turn-in hub when zoomed out, then a Blizzard-style "?" over each turn-in NPC as you zoom in (and on the minimap). Hover to see who to turn in to
-- Markers on the minimap too; your focused quest's marker sits on the minimap edge as a direction arrow
-- Objective area on the minimap for your nearest quest (auto-focus, never overrides a quest you focus yourself)
+- Turn-in "?" markers: one per hub zoomed out, one per NPC zoomed in, and on the minimap
+- **Quest givers ("!") for every zone**, only for quests your character can actually take. Hold Shift over one to read its objectives first
+- Turn map layers on and off from Blizzard's map filter menu (the spyglass)
+- Minimap markers, a direction arrow for your focused quest, and its objective area on the minimap
 
-### Quest givers and quest mobs
-- **Quest givers ("!") on the world map for every zone**, showing only quests your character can actually take right now (level, race, class, faction, prerequisites, professions). Low-level ones show when Trivial Quests tracking is on. Hold Shift while hovering one to read its objectives before you pick it up
-- **Quest giver NPC tooltips** list the quests that NPC offers you right now, with level colors. Hold Shift to see each quest's objectives
-- **Quest mob icons on nameplates**: a skull on mobs you need to kill, a bag on mobs that drop one of your quest items
-- If **OneForAll** is installed, quest givers, turn-in markers and quest mob icons are switched off automatically the first time (they may interfere with OneForAll's own markers). You can turn them back on any time in the options
+## Playing in a group
 
-### OpenMap support
-- Markers and areas work on OpenMap's seamless map
+- **Party members' quests on your map**, with their class icon, **even if they don't run QuestLite.** The game reports their quests while you're in the same zone; QuestLite remembers them after you split up. If they do run QuestLite, the pin shows their progress too
+- **Party mobs:** mobs your party needs get a blue skull or bag on their nameplate, and their tooltip says who needs them
+- Item tooltips say which party member still needs an item
+- Optional party announcements and auto-share
+
+## Tooltips and helpers
+
+- Quest progress on mob and item tooltips; quest giver NPC tooltips list what they offer you
+- **Kill XP** on mob tooltips, with how many kills to your next level
+- Quest chains ("Part 2 of 7, next: ...") and rewards in quest tooltips
+- Click a quest link in chat for its rewards as hoverable icons. Questie users' chat links become readable quest links
+- Quest mob icons on nameplates
+- Optional auto accept and auto turn-in (hold Shift to skip)
+
+## Fills its own gaps
+
+When you accept a quest QuestLite doesn't know (Forever keeps adding them), it learns the quest, its giver and where, and treats it like any other. QuestLite users share these with each other automatically over hidden addon messages (party, guild and a hidden channel; quiet in fights and instances; checked and rate limited). `/ql missing` copies them so they can go into the addon for everyone.
+
+## OpenMap support
+
+- Markers, areas and party pins work on OpenMap's seamless map, including areas for the zones around the one you're viewing
 - QuestLite's switches appear in OpenMap's menu
-- Your quests for a dungeon listed on OpenMap's dungeon map
-
-### Questing and party
-- Quest progress on tooltips: mobs you need to kill, and items you need to collect (bags, loot, chat links)
-- Sound and chat alert when a quest is complete
-- Optional party announcements: every objective step, finished objectives, or completed quests
-- Optional auto accept and auto turn-in (hold Shift to skip; quests with a reward choice always wait for you)
+- Your quests for a dungeon on OpenMap's dungeon map, and townsfolk (trainers, bankers, mailboxes) when Questie isn't installed
 
 ## Commands
 
-- `/ql` show all switches and their state
-- `/ql <option>` toggle one: `tracker`, `givers`, `turnins`, `mobs`, `blizzmarkers`, `pins`, `areas`, `minimap`, `minimaparea`, `focus`, `button`, `dungeon`, `tooltip`, `sound`, `accept`, `turnin`, `announce`, `announcedone`, `announcequest`
-- `/ql config` open the options (also Esc > Options > AddOns > QuestLite, or the minimap button)
-- `/ql reset` reset the tracker's position, collapsed zones and untracked quests
-- `/ql debug` diagnostics, handy for bug reports
+- `/ql` opens the window; `/ql new` shows what's new
+- `/ql next`, `/ql dungeons`, `/ql rep`, `/ql class`, `/ql config` open that tab
+- `/ql <option>` toggles one: `tracker`, `givers`, `turnins`, `mobs`, `pins`, `areas`, `minimap`, `tooltip`, `xp`, `share`, `party`, `links`, `sound`, `accept`, `turnin`, and more (`/ql help` lists them)
+- `/ql search <name>` finds a quest
+- `/ql why <quest>` says why a quest isn't showing as available
+- `/ql learned` how many quests were learned or shared; `/ql missing` copies them
+- `/ql reset` resets the tracker; `/ql defaults` resets every setting
+- `/ql debug` and `/ql report` for bug reports
 
 ## Notes
 
 - **WoW: Forever only** (interface 16001).
-- **No full quest database.** Your quest markers and areas come from the game's own quest data. The exceptions are quest givers and turn-in NPCs: the game does not expose them to addons on Forever, so QuestLite bundles a small table of quest start and turn-in points (about 550 KB: roughly 4,300 quest starts and 4,800 turn-ins) generated from QuestieDB's Forever data. Objective text for Shift-hover lives in the separate `QuestLite_Text` folder, which loads only the first time you use it. Townsfolk for OpenMap (trainers, bankers, innkeepers, vendors, mailboxes) live in `QuestLite_Townsfolk` (about 170 KB), which loads only when OpenMap is installed and Questie isn't.
-- **Minimap area and Blizzard's markers:** both depend on the game's `questPOI` setting, and Blizzard's world map quest markers sit right on top of QuestLite's pins. QuestLite turns `questPOI` on while the world map is closed (for the minimap area) and off while it is open, unless you turn on "Blizzard quest markers on world map". With both options off, your original setting comes back.
-- **Blizzard's tracker** is tucked away while QuestLite's is on, and stays hidden even in combat. Turn it back on from the tracker's settings menu.
-- **Quest item buttons and combat:** the game does not let addons move these buttons in combat. While any are showing, the tracker keeps its layout during combat and catches up as soon as combat ends.
+- **What's bundled:** the game doesn't tell addons who gives or takes in quests, so QuestLite bundles quest start and turn-in points generated from QuestieDB's Forever data (about 580 KB). Everything else (objective text, chains, dungeon quests, rewards, reputation, objective spots and mobs) lives in the `QuestLite_Text` folder, which loads only the first time something needs it. OpenMap townsfolk live in `QuestLite_Townsfolk`.
+- **Party sync** needs the same QuestLite version on both sides (2.0.0 isn't compatible with 1.6.x). Map pins for party members without QuestLite need nothing from them.
+- **Blizzard's markers:** QuestLite manages the game's `questPOI` setting so the minimap area works without Blizzard's world map markers covering QuestLite's. Turn on "Blizzard quest markers on world map" to keep them.
+- **OneForAll:** QuestLite's quest givers, turn-in markers and mob icons switch off the first time OneForAll is found, so markers don't double up. Turn them back on in Settings any time.
 
 ## Bug reports
 
-Please include the output of `/ql debug` and any red "QuestLite error" line from chat.
+Please include the output of `/ql debug` (or `/ql report`) and any red "QuestLite error" line from chat.
 
 ## License
 
-QuestLite is licensed under the **GNU General Public License v3.0** (see `LICENSE.md`), because its quest-start table is derived from QuestieDB, which is GPL-3.0.
+QuestLite is licensed under the **GNU General Public License v3.0** (see `LICENSE.md`), because its quest data is derived from QuestieDB, which is GPL-3.0.
 
 ### Third-party libraries
 
@@ -91,4 +110,5 @@ Game icons and textures are referenced by path from the game client and are not 
 - [HereBeDragons](https://www.wowace.com/projects/herebedragons) by Nevcairiel (map pins), BSD license
 - LibStub and CallbackHandler-1.0 from Ace3
 - [OpenMap](https://www.curseforge.com/wow/addons/openmap) for its public addon API
-- Quest-start data derived from [QuestieDB](https://github.com/Questie/QuestieDB) (Forever data and corrections) and [Questie](https://github.com/Questie/Questie)'s quest blacklist, by the Questie and QuestieDB contributors, GPL-3.0
+- Quest data derived from [QuestieDB](https://github.com/Questie/QuestieDB) (Forever data and corrections) and [Questie](https://github.com/Questie/Questie)'s quest blacklist, by the Questie and QuestieDB contributors, GPL-3.0
+- Kill XP formula and the learn-and-share approach from Craft Map

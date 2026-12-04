@@ -24,6 +24,8 @@ ns.OPTIONS = {
     { key = "minimap",    label = "Quest pins on minimap",   default = true,  section = "Map" },
     { key = "autoFocus",  label = "Auto-focus nearest quest", default = true, section = "Map" },
     { key = "minimapArea", label = "Objective area on minimap", default = true, section = "Map" },
+    { key = "dropPins", label = "Quests that start from a mob drop (! with a bag)", default = true, section = "Map" },
+    { key = "giverMinimap", label = "Quest givers (!) on minimap (not with OneForAll, which draws its own)", default = true, section = "Map" },
     { key = "blizzMarkers", label = "Blizzard quest markers on world map", default = false, section = "Map" },
     { key = "button",     label = "Minimap button",          default = true,  section = "Map" },
     { key = "dungeon",    label = "Quests on dungeon map",   default = true,  section = "Map" },
@@ -31,13 +33,23 @@ ns.OPTIONS = {
     { key = "questGivers", label = "Quest givers on map", default = true, section = "Map", ofa = true },
     { key = "questMobs",   label = "Quest mob icons (nameplates)", default = true, section = "Map", ofa = true },
     { key = "tooltip",    label = "Quest progress on tooltips",  default = true,  section = "Questing" },
+    { key = "killXP",     label = "Kill XP on mob tooltips (and kills to level)", default = true, section = "Questing" },
+    { key = "shareQuests", label = "Learn and share quests QuestLite doesn't know yet", default = true, section = "Questing" },
     { key = "sound",      label = "Quest complete alert",    default = true,  section = "Questing" },
     { key = "townsfolk",        label = "Trainers, bankers and other townsfolk on OpenMap (needs /reload)", default = true, section = "Map" },
+    { key = "chainInfo",        label = "Quest chain info in tooltips (part 2 of 4, next quest)", default = true, section = "Questing" },
+    { key = "rewardInfo",       label = "Rewards (XP and money) in quest tooltips", default = true, section = "Questing" },
+    { key = "autoCollapse",     label = "Auto-collapse zones you're not in (class quests stay open)", default = false, section = "Tracker" },
+    { key = "partyLootHint",    label = "Item tooltips show party members who need the item", default = true, section = "Party" },
+    { key = "autoShare",        label = "Share quests with your party when you accept them", default = false, section = "Party" },
     { key = "chatLinks",        label = "Readable quest links from Questie users in chat", default = true, section = "Questing" },
-    { key = "partyQuests",      label = "Party members' quests on map (they need QuestLite too)", default = true, section = "Party" },
+    { key = "partyQuests",      label = "Party members' quests on map (progress if they run QuestLite)", default = true, section = "Party" },
     { key = "announceProgress", label = "Announce every step", default = false, section = "Party" },
     { key = "announceObjDone",  label = "Announce finished objectives",             default = true, section = "Party" },
     { key = "announceComplete", label = "Announce completed quests",                default = false, section = "Party" },
+    { key = "announceStarter",  label = "Announce quest starter items you loot",   default = true,  section = "Party" },
+    { key = "classAlert", label = "Tell me in chat when a class quest opens up", default = true, section = "Questing" },
+    { key = "loginMessage", label = "Short status line in chat when you log in", default = true, section = "Questing" },
     { key = "autoAccept", label = "Auto accept quests",      default = false, section = "Questing" },
     { key = "autoTurnIn", label = "Auto turn in quests",     default = false, section = "Questing" },
 }
@@ -59,6 +71,48 @@ ns.quests = {}     -- array of cached quests
 ns.questByID = {}  -- questID -> cached quest
 ns.onRebuild = {}  -- functions called after the cache rebuilds or an option changes
 ns.onLoaded = {}   -- functions called on every ADDON_LOADED once our SavedVariables exist
+
+-- Scroll bars only when there's something to scroll: UIPanelScrollFrameTemplate
+-- keeps its bar up even when everything fits.
+function ns.FitScrollBar(scroll, contentHeight)
+    if not scroll then return end
+    scroll.scrollBarHideable = true
+    local bar = scroll.ScrollBar or (scroll.GetName and scroll:GetName() and _G[scroll:GetName() .. "ScrollBar"])
+    if type(bar) ~= "table" or not bar.SetShown then return end
+    local need = (contentHeight or 0) > (scroll:GetHeight() or 0) + 1
+    bar:SetShown(need)
+    if not need and scroll.SetVerticalScroll then scroll:SetVerticalScroll(0) end
+end
+
+-- Is a quest already listed on the tooltip (by QuestLite or another addon,
+-- whatever its icon, level tag or color)?
+function ns.TooltipHasQuest(tt, title)
+    local name = tt and tt.GetName and tt:GetName()
+    if not name or not title then return false end
+    for i = 1, tt:NumLines() do
+        local fs = _G[name .. "TextLeft" .. i]
+        local t = fs and fs:GetText()
+        if t and not ns.IsSecret(t) then
+            t = t:gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            t = t:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^%[%d+[%+D]?%]%s*", "")
+            if t == title then return true end
+        end
+    end
+    return false
+end
+
+-- Is this text already on the tooltip? Unit tooltips can be processed twice
+-- (the game refreshes them), so lines we add are checked first.
+function ns.TooltipHas(tt, text)
+    local name = tt and tt.GetName and tt:GetName()
+    if not name or not text then return false end
+    for i = 1, tt:NumLines() do
+        local fs = _G[name .. "TextLeft" .. i]
+        local t = fs and fs:GetText()
+        if t and not ns.IsSecret(t) and t == text then return true end
+    end
+    return false
+end
 
 function ns.Print(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99QuestLite|r: " .. msg)
@@ -121,12 +175,19 @@ local IsSecret = ns.IsSecret
 -- Same format Forever uses in its quest log: [12] or [12+] for elite.
 -- Difficulty color for a quest vs your level (grey/green/yellow/orange/red),
 -- the same calculation Forever's tracker uses. Shared by tracker and pins.
+-- Difficulty color for a quest, or just a level (zones, dungeons) when there's
+-- no questID. The per-quest call errors without a questID, so it's only used
+-- with one, and guarded either way.
 function ns.DifficultyColor(q)
-    if C_PlayerInfo and C_PlayerInfo.GetContentDifficultyQuestForPlayer and GetDifficultyColor then
-        local c = GetDifficultyColor(C_PlayerInfo.GetContentDifficultyQuestForPlayer(q.questID))
+    if q.questID and C_PlayerInfo and C_PlayerInfo.GetContentDifficultyQuestForPlayer and GetDifficultyColor then
+        local ok, diff = pcall(C_PlayerInfo.GetContentDifficultyQuestForPlayer, q.questID)
+        local c = ok and diff and not IsSecret(diff) and GetDifficultyColor(diff)
         if c then return c end
     end
-    if GetQuestDifficultyColor and q.level then return GetQuestDifficultyColor(q.level) end
+    if GetQuestDifficultyColor and q.level and q.level > 0 then
+        local ok, c = pcall(GetQuestDifficultyColor, q.level)
+        if ok and c then return c end
+    end
     return { r = 1, g = 0.82, b = 0 }
 end
 
@@ -236,9 +297,10 @@ end
 
 -- Party members (party1-4) who are on this quest, as class-colored names.
 -- Same check Blizzard's quest log uses (C_QuestLog.IsUnitOnQuest).
+-- Returns colored names, plain names.
 function ns.PartyOnQuest(id)
-    local names = {}
-    if not IsInGroup() or IsInRaid() then return names end
+    local names, raw = {}, {}
+    if not IsInGroup() or IsInRaid() then return names, raw end
     for i = 1, GetNumSubgroupMembers() do
         local unit = "party" .. i
         if UnitExists(unit) and C_QuestLog.IsUnitOnQuest(unit, id) then
@@ -247,10 +309,38 @@ function ns.PartyOnQuest(id)
                 local _, class = UnitClass(unit)
                 local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
                 names[#names + 1] = c and ("|c" .. c.colorStr .. name .. "|r") or name
+                raw[#raw + 1] = name
             end
         end
     end
-    return names
+    return names, raw
+end
+
+-- /ql probe: does the game tell us about party members' quests that aren't in
+-- your log? Asks about every quest QuestLite knows, for each party member.
+function ns.PartyProbe()
+    if not IsInGroup() or IsInRaid() then ns.Print("Join a party first, then try /ql probe again.") return end
+    local D = ns.StartsData
+    for i = 1, GetNumSubgroupMembers() do
+        local unit = "party" .. i
+        local name = UnitName(unit)
+        if name and not IsSecret(name) then
+            local shared, other, examples = 0, 0, {}
+            for qid, q in pairs(D and D.Quests or {}) do
+                local ok, on = pcall(C_QuestLog.IsUnitOnQuest, unit, qid)
+                if ok and on == true then
+                    if C_QuestLog.IsOnQuest(qid) then shared = shared + 1
+                    else
+                        other = other + 1
+                        if #examples < 3 then examples[#examples + 1] = q[1] end
+                    end
+                end
+            end
+            ns.Print(("%s: %d quest%s you share, %d you don't have%s"):format(name, shared, shared == 1 and "" or "s",
+                other, #examples > 0 and (" (" .. table.concat(examples, ", ") .. ")") or ""))
+        end
+    end
+    ns.Print("If that second number is 0 while they have quests you don't, the game only reports shared quests.")
 end
 
 -- Full quest details for any tooltip: zone, the quest log's objective text,
@@ -279,11 +369,33 @@ function ns.AddQuestDetails(tt, q)
             end
         end
     end
-    local party = ns.PartyOnQuest(q.questID)
+    -- Rewards (XP and money), when the game knows them
+    if ns.db and ns.db.rewardInfo then
+        local parts = {}
+        local xp = GetQuestLogRewardXP and select(2, pcall(GetQuestLogRewardXP, q.questID))
+        if type(xp) == "number" and not IsSecret(xp) and xp > 0 then
+            parts[#parts + 1] = (BreakUpLargeNumbers and BreakUpLargeNumbers(xp) or xp) .. " XP"
+        end
+        local money = GetQuestLogRewardMoney and select(2, pcall(GetQuestLogRewardMoney, q.questID))
+        if type(money) == "number" and not IsSecret(money) and money > 0 then
+            parts[#parts + 1] = GetCoinTextureString and GetCoinTextureString(money) or (math.floor(money / 10000) .. "g")
+        end
+        if #parts > 0 then
+            tt:AddLine(" ")
+            tt:AddLine("Rewards: " .. table.concat(parts, "   "), 1, 0.82, 0)
+        end
+    end
+    if ns.AddChainLines then ns.AddChainLines(tt, q.questID) end
+    -- Who else has it (the game tells us, for anyone), with their progress when
+    -- they run QuestLite too.
+    local party, raw = ns.PartyOnQuest(q.questID)
     if #party > 0 then
         tt:AddLine(" ")
         tt:AddLine("Party members on this quest:", 1, 0.82, 0)
-        tt:AddLine(table.concat(party, ", "), 1, 1, 1, true)
+        for i, colored in ipairs(party) do
+            local progress = ns.PartyMemberProgress and ns.PartyMemberProgress(raw[i], q.questID)
+            tt:AddLine(colored .. (progress and ("  |cffffffff" .. progress .. "|r") or ""), 1, 1, 1, true)
+        end
     end
 end
 
@@ -301,52 +413,33 @@ end
 ---------------------------------------------------------------------------
 -- Settings panel (Esc > Options > AddOns > QuestLite)
 ---------------------------------------------------------------------------
+-- Blizzard's Settings > AddOns gets a small QuestLite page with one button;
+-- the real settings live in QuestLite's own window (Settings tab).
 local function BuildSettings()
-    if not (Settings and Settings.RegisterVerticalLayoutCategory and Settings.RegisterAddOnSetting) then
-        ns.settingsError = "Settings API missing"
-        return
-    end
-    local ok, err = pcall(function()
-        local category, layout = Settings.RegisterVerticalLayoutCategory("QuestLite")
-        local function Register(opt, varType)
-            local setting = Settings.RegisterAddOnSetting(category, "QuestLite_" .. opt.key, opt.key,
-                db, varType, ns.OptionLabel(opt), opt.default)
-            if setting.SetValueChangedCallback then
-                setting:SetValueChangedCallback(function(_, value) ns.SetOption(opt.key, value) end)
-            end
-            return setting
-        end
-        for _, section in ipairs(ns.SECTIONS) do
-            if layout and CreateSettingsListSectionHeaderInitializer then
-                layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(section))
-            end
-            for _, opt in ipairs(ns.SLIDERS) do
-                if opt.section == section then
-                    local setting = Register(opt, Settings.VarType.Number)
-                    local options = Settings.CreateSliderOptions(opt.min, opt.max, opt.step)
-                    options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right,
-                        opt.percent and function(v) return v .. "%" end or nil)
-                    Settings.CreateSlider(category, setting, options)
-                end
-            end
-            for _, opt in ipairs(ns.OPTIONS) do
-                if opt.section == section then
-                    Settings.CreateCheckbox(category, Register(opt, Settings.VarType.Boolean), ns.OptionNote(opt))
-                end
-            end
-        end
+    if not (Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory) then return end
+    ns.Safe("settings", function()
+        local canvas = CreateFrame("Frame")
+        canvas:Hide()
+        local title = canvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightHuge")
+        title:SetPoint("TOPLEFT", 16, -16)
+        title:SetText("QuestLite")
+        local text = canvas:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        text:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -12)
+        text:SetWidth(520)
+        text:SetJustifyH("LEFT")
+        text:SetText("QuestLite's settings, where-to-level list, dungeon prep and party tools all live in its own window. Open it here, with the minimap button, or by typing /ql.")
+        local open = CreateFrame("Button", nil, canvas, "UIPanelButtonTemplate")
+        open:SetSize(180, 26)
+        open:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -16)
+        open:SetText("Open QuestLite")
+        open:SetScript("OnClick", function()
+            if SettingsPanel and SettingsPanel:IsShown() and HideUIPanel then HideUIPanel(SettingsPanel) end
+            ns.ShowWindow("settings")
+        end)
+        local category = Settings.RegisterCanvasLayoutCategory(canvas, "QuestLite")
         Settings.RegisterAddOnCategory(category)
         ns.settingsCategory = category
     end)
-    if not ok then ns.settingsError = err end
-end
-
-function ns.OpenSettings()
-    if ns.settingsCategory and Settings.OpenToCategory then
-        Settings.OpenToCategory(ns.settingsCategory:GetID())
-    else
-        SlashCmdList.QUESTLITE("")
-    end
 end
 
 ---------------------------------------------------------------------------
@@ -374,7 +467,7 @@ local function OnUnitTooltip(tooltip, data)
     local added = false
     for _, q in ipairs(ns.quests) do
         for _, o in ipairs(q.objectives) do
-            if o.type == "monster" and o.text and o.text:find(name, 1, true) then
+            if o.type == "monster" and o.text and o.text:find(name, 1, true) and not ns.TooltipHas(tooltip, q.tag .. q.title) then
                 if not added then tooltip:AddLine(" "); added = true end
                 local progress = (o.numRequired and o.numRequired > 0)
                     and (o.numFulfilled .. "/" .. o.numRequired) or ""
@@ -458,6 +551,18 @@ local function Debug()
         tostring(select(4, GetBuildInfo())), tostring(WOW_PROJECT_ID), #ns.quests))
     if ns.PartyDebug then for _, line in ipairs(ns.PartyDebug()) do P(line) end end
     if ns.townsfolk then P("OpenMap townsfolk: " .. ns.townsfolk) end
+    if UpdateAddOnMemoryUsage and GetAddOnMemoryUsage then
+        UpdateAddOnMemoryUsage()
+        local parts, total = {}, 0
+        for _, name in ipairs({ ADDON, "QuestLite_Text", "QuestLite_Townsfolk" }) do
+            local ok, kb = pcall(GetAddOnMemoryUsage, name)
+            if ok and type(kb) == "number" and kb > 0 then
+                total = total + kb
+                parts[#parts + 1] = ("%s %.1f MB"):format(name == ADDON and "core" or name:gsub("QuestLite_", ""):lower(), kb / 1024)
+            end
+        end
+        P(("memory: %.1f MB (%s)"):format(total / 1024, table.concat(parts, ", ")))
+    end
     P(("pins: world %d, minimap %d | areas %s | HereBeDragons %s | OpenMap %s"):format(
         ns.pinCount or 0, ns.minimapPinCount or 0,
         ns.areasActive and ("on (" .. (ns.areaCount or 0) .. " drawn)") or "|cffff4444not hooked|r",
@@ -493,6 +598,7 @@ local handlers = {}
 
 function handlers.ADDON_LOADED(name)
     if name == ADDON then
+        ns.dbExisted = QuestLiteDB ~= nil -- not a fresh install
         QuestLiteDB = QuestLiteDB or {}
         db = QuestLiteDB
         ns.db = db
@@ -515,16 +621,48 @@ function handlers.ADDON_LOADED(name)
     end
 end
 
+-- What's new, shown once after an update. Keep it to one short line.
+ns.WHATS_NEW = "zone pages, quest details with rewards, Reputation and Class Quests tabs, quests near me, kill XP, and party pins for friends without QuestLite"
+
+-- One line at login: version, your quests, how to open the window. The first
+-- login after an update (or install) says what's new instead.
+function ns.LoginMessage()
+    local version = (C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(ADDON, "Version") or "?"
+    local name = "|cff33ff99QuestLite|r |cff999999" .. version .. "|r"
+    local key = "|cffffd100/ql|r"
+    local last = db.lastVersion
+    db.lastVersion = version
+    if not last and not ns.dbExisted then
+        db.seenWhatsNew = version -- nothing is "new" on a fresh install
+        DEFAULT_CHAT_FRAME:AddMessage(name .. "  Thanks for installing! Type " .. key .. " to open the window: where to level, dungeon prep, reputation, class quests and settings.")
+        return
+    end
+    if last ~= version then
+        DEFAULT_CHAT_FRAME:AddMessage(name .. "  |cff40ff40Updated!|r New: " .. ns.WHATS_NEW .. ". Type |cffffd100/ql new|r to see everything.")
+        return
+    end
+    if not db.loginMessage then return end
+    local count, ready = 0, 0
+    for _, q in ipairs(ns.quests or {}) do
+        count = count + 1
+        if q.complete then ready = ready + 1 end
+    end
+    local quests = ("%d quest%s"):format(count, count == 1 and "" or "s")
+        .. (ready > 0 and (", |cff40ff40%d ready to turn in|r"):format(ready) or "")
+    DEFAULT_CHAT_FRAME:AddMessage(name .. "  " .. quests .. "  |cff999999·|r  " .. key .. " opens the window")
+end
+
 function handlers.PLAYER_LOGIN()
     ApplyOneForAll(db)
     BuildSettings()
     -- Late pass for anything that wanted a Blizzard frame that loads after us.
     for i, fn in ipairs(ns.onLoaded) do ns.Safe("load " .. i, fn, "PLAYER_LOGIN") end
     RebuildCache()
-    ns.Print("loaded. /ql for options, /ql debug if something is missing.")
+    -- a moment later, once the quest log has filled in
+    C_Timer.After(3, function() ns.Safe("login message", ns.LoginMessage) end)
     if ns.ofaJustDisabled then
         ns.ofaJustDisabled = nil
-        ns.Print("OneForAll detected: quest givers, turn-in markers and quest mob icons were automatically disabled, as they may interfere with OneForAll. Turn them back on in /ql config.")
+        ns.Print("OneForAll is running, so QuestLite's quest givers, turn-in markers and mob icons are off to avoid doubles. Turn them back on in |cffffd100/ql|r > Settings.")
     end
 end
 
@@ -554,8 +692,8 @@ for event in pairs(handlers) do f:RegisterEvent(event) end
 ---------------------------------------------------------------------------
 local SLASH_KEYS = {
     tracker = "tracker", givers = "questGivers", turnins = "turnInPins", blizzmarkers = "blizzMarkers", mobs = "questMobs", focus = "autoFocus", minimaparea = "minimapArea", pins = "pins", areas = "areas", minimap = "minimap", button = "button",
-    dungeon = "dungeon", tooltip = "tooltip", sound = "sound",
-    announce = "announceProgress", announcedone = "announceObjDone", announcequest = "announceComplete", party = "partyQuests", links = "chatLinks",
+    dungeon = "dungeon", tooltip = "tooltip", sound = "sound", xp = "killXP", share = "shareQuests",
+    announce = "announceProgress", announcedone = "announceObjDone", announcequest = "announceComplete", announcestarter = "announceStarter", party = "partyQuests", links = "chatLinks",
     accept = "autoAccept", turnin = "autoTurnIn",
 }
 
@@ -567,6 +705,7 @@ local function Status()
     table.sort(parts)
     ns.Print(table.concat(parts, ", "))
     ns.Print("Toggle with /ql <option>, /ql config for the panel. Hold Shift to skip auto accept/turn-in.")
+    ns.Print("Also: /ql new (what's new), /ql learned (quests learned and shared), /ql dungeons (dungeon quests to grab), /ql rep (reputation quests), /ql class (class quests), /ql next (where to quest next), /ql search <name> (find a quest), /ql why <quest>, /ql report (copyable debug), /ql missing (quests QuestLite doesn't know yet).")
 end
 
 SLASH_QUESTLITE1 = "/questlite"
@@ -574,6 +713,32 @@ SLASH_QUESTLITE2 = "/ql"
 SlashCmdList.QUESTLITE = function(msg)
     local word = (msg or ""):lower():match("^%s*(%S*)")
     if word == "debug" then return Debug() end
+    if word == "new" or word == "whatsnew" or word == "changes" then return ns.Safe("whats new", ns.ShowWhatsNew) end
+    if word == "learned" and ns.LearnedSummary then
+        local mine, theirs, senders = ns.LearnedSummary()
+        local st = ns.questShareStats or {}
+        ns.Print(("quests QuestLite didn't know: %d learned by you, %d shared by other players (%d this session). Sharing is %s. /ql missing to copy them."):format(
+            mine, theirs, senders, (db.shareQuests and "|cff00ff00on|r" or "|cffff4444off|r")))
+        return
+    end
+    if word == "tipdebug" and ns.StartTipDebug then return ns.StartTipDebug() end
+    if (word == "search" or word == "find") and ns.SearchFor then
+        local text = (msg or ""):match("^%s*%S+%s*(.-)%s*$")
+        return ns.Safe("quest search", ns.SearchFor, text)
+    end
+    if word == "probe" then return ns.Safe("party probe", ns.PartyProbe) end
+    if word == "scan" and ns.PartyScanReport then
+        return ns.Safe("party scan", function()
+            for _, l in ipairs(ns.PartyScanReport()) do ns.Print(l) end
+            C_Timer.After(1, function() ns.Print(("party pins drawn after redraw: %d"):format(ns.partyPinCount or 0)) end)
+        end)
+    end
+    if word == "report" and ns.ShowReport then return ns.ShowReport(Debug) end
+    if word == "missing" and ns.ShowMissing then return ns.ShowMissing((msg or ""):lower():match("^%s*%S+%s+(%S+)")) end
+    if word == "next" and ns.ShowNextZone then return ns.ShowNextZone() end
+    if (word == "dungeons" or word == "dungeon") and ns.ShowDungeonQuests then return ns.ShowDungeonQuests() end
+    if (word == "rep" or word == "reputation") and ns.ShowWindow then return ns.ShowWindow("rep") end
+    if (word == "class" or word == "classquests") and ns.ShowWindow then return ns.ShowWindow("class") end
     if word == "why" then
         if not ns.GiverWhy then return ns.Print("quest giver data not loaded") end
         for _, line in ipairs(ns.GiverWhy(msg:match("^%s*%S+%s+(.+)$"))) do ns.Print(line) end
@@ -584,7 +749,16 @@ SlashCmdList.QUESTLITE = function(msg)
         ns.Print("tracker position and collapse/untrack state reset. /reload to re-anchor.")
         return
     end
-    if word == "config" or word == "options" then return ns.OpenSettings() end
+    if word == "config" or word == "options" or word == "settings" then return ns.ShowWindow("settings") end
+    if word == "defaults" then
+        for _, o in ipairs(ns.OPTIONS) do db[o.key] = o.default end
+        for _, o in ipairs(ns.SLIDERS) do db[o.key] = o.default end
+        ns.SetOption("tracker", db.tracker) -- applies everything
+        ns.Print("settings reset to defaults.")
+        return
+    end
+    if word == "" and ns.ShowWindow then return ns.ShowWindow() end
+    if word == "help" then return Status() end
     local key = SLASH_KEYS[word]
     if key then ns.SetOption(key, not db[key]) end
     Status()
