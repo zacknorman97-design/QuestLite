@@ -1,8 +1,0 @@
-<Ui xmlns="http://www.blizzard.com/wow/ui/">
-	<QuestPOIFrame name="QuestLiteAreaPinTemplate" mixin="QuestLiteAreaPinMixin" virtual="true">
-		<Scripts>
-			<OnLoad method="OnLoad"/>
-			<OnUpdate method="OnUpdate"/>
-		</Scripts>
-	</QuestPOIFrame>
-</Ui>

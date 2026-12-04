@@ -1,9 +1,0 @@
-## Interface: 16001
-## Title: QuestLite |cff888888(objective text)|r
-## Notes: Quest objective text for QuestLite's quest giver tooltips. Loaded only when needed.
-## Author: Zac
-## Version: 1.6.0
-## Dependencies: QuestLite
-## LoadOnDemand: 1
-
-QuestText.lua
