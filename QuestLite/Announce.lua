@@ -34,20 +34,37 @@ local function Say(msg)
     end
 end
 
--- A clickable quest link for chat. The game's own link when it has one (quests
--- in your log or seen before), else one built the same way. Plain text if
--- anything about it is off, so a message is never dropped over its link.
-local function QuestLink(questID, title, level)
-    if GetQuestLink then
-        local ok, link = pcall(GetQuestLink, questID)
-        if ok and type(link) == "string" and not (ns.IsSecret and ns.IsSecret(link)) and link:find("|Hquest:", 1, true) then
-            return link
+-- A clickable quest link for chat: the game's own link (quests in your log,
+-- or ones whose data the game has loaded). A link built by hand gets stripped
+-- by the server (it came through as plain text), so without the game's link
+-- the name goes in brackets as plain text.
+local function GameLink(questID)
+    if not GetQuestLink then return end
+    local ok, link = pcall(GetQuestLink, questID)
+    if ok and type(link) == "string" and not (ns.IsSecret and ns.IsSecret(link)) and link:find("|Hquest:", 1, true) then
+        return link
+    end
+end
+local function QuestLink(questID, title)
+    return GameLink(questID) or ("[" .. tostring(title or "?") .. "]")
+end
+
+-- For a quest not in your log: ask the game to load it, then send once the
+-- link exists (or after 2 seconds with the plain name).
+local function SayWithQuestLink(questID, title, build)
+    if GameLink(questID) then Say(build(GameLink(questID))); return end
+    if C_QuestLog.RequestLoadQuestByID then pcall(C_QuestLog.RequestLoadQuestByID, questID) end
+    local tries = 0
+    local function Try()
+        tries = tries + 1
+        local link = GameLink(questID)
+        if link or tries >= 8 then
+            Say(build(link or ("[" .. tostring(title or "?") .. "]")))
+        else
+            C_Timer.After(0.25, Try)
         end
     end
-    local name = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
-    if type(name) ~= "string" or name == "" or (ns.IsSecret and ns.IsSecret(name)) then name = title end
-    if type(name) ~= "string" or name == "" or name:find("[|%[%]]") then return title or "?" end
-    return ("|cffffff00|Hquest:%d:%d|h[%s]|h|r"):format(questID, tonumber(level) or -1, name)
+    C_Timer.After(0.25, Try)
 end
 ns.QuestChatLink = QuestLink
 
@@ -79,14 +96,14 @@ local function Check()
                     local was, is = before[i] or 0, now[q.questID][i] or 0
                     if is > was and o.text and not quiet then
                         if o.finished and (db.announceObjDone or db.announceProgress) then
-                            Say(o.text .. " (" .. QuestLink(q.questID, q.title, q.level) .. ") - done")
+                            Say(o.text .. " (" .. QuestLink(q.questID, q.title) .. ") - done")
                         elseif db.announceProgress then
-                            Say(o.text .. " (" .. QuestLink(q.questID, q.title, q.level) .. ")")
+                            Say(o.text .. " (" .. QuestLink(q.questID, q.title) .. ")")
                         end
                     end
                 end
                 if q.complete and not before.complete and db.announceComplete then
-                    Say(QuestLink(q.questID, q.title, q.level) .. " - complete!")
+                    Say(QuestLink(q.questID, q.title) .. " - complete!")
                 end
             end
         end
@@ -149,7 +166,10 @@ local function CheckStarters(silent)
                 and not (C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(qid)) then
                 local q = QuestLiteDropQuests[qid]
                 local link = C_Item and C_Item.GetItemInfo and select(2, C_Item.GetItemInfo(itemID))
-                Say(("looted %s, it starts %s"):format(link or ("[" .. q[1] .. "]"), QuestLink(qid, q[1], q[2])))
+                local itemText = link or ("[" .. q[1] .. "]")
+                SayWithQuestLink(qid, q[1], function(questLink)
+                    return ("looted %s, it starts %s"):format(itemText, questLink)
+                end)
             end
         end
     end

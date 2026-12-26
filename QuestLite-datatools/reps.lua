@@ -19,7 +19,7 @@ for _, qid in ipairs(ids) do
     local parts = {}
     for _, e in ipairs(R.quests[qid][QK.reputationReward]) do
         if e[1] and not SKIP[e[1]] and e[2] and e[2] ~= 0 then
-            parts[#parts + 1] = ("%d,%d"):format(e[1], e[2])
+            parts[#parts + 1] = ("%d,%d"):format(math.floor(e[1] + 0.5), math.floor(e[2] + 0.5))
         end
     end
     if #parts > 0 then

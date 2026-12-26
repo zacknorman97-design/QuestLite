@@ -552,6 +552,15 @@ local function Debug()
     if ns.PartyDebug then for _, line in ipairs(ns.PartyDebug()) do P(line) end end
     if ns.townsfolk then P("OpenMap townsfolk: " .. ns.townsfolk) end
     if UpdateAddOnMemoryUsage and GetAddOnMemoryUsage then
+        -- Measured twice: as it stands (includes garbage Lua hasn't collected
+        -- yet) and after a collection, which is what QuestLite really holds.
+        UpdateAddOnMemoryUsage()
+        local before = 0
+        for _, name in ipairs({ ADDON, "QuestLite_Text", "QuestLite_Townsfolk" }) do
+            local ok, kb = pcall(GetAddOnMemoryUsage, name)
+            if ok and type(kb) == "number" then before = before + kb end
+        end
+        collectgarbage("collect")
         UpdateAddOnMemoryUsage()
         local parts, total = {}, 0
         for _, name in ipairs({ ADDON, "QuestLite_Text", "QuestLite_Townsfolk" }) do
@@ -561,18 +570,19 @@ local function Debug()
                 parts[#parts + 1] = ("%s %.1f MB"):format(name == ADDON and "core" or name:gsub("QuestLite_", ""):lower(), kb / 1024)
             end
         end
-        P(("memory: %.1f MB (%s)"):format(total / 1024, table.concat(parts, ", ")))
+        P(("memory: %.1f MB in use (%s), %.1f MB before cleanup"):format(total / 1024, table.concat(parts, ", "), before / 1024))
     end
     P(("pins: world %d, minimap %d | areas %s | HereBeDragons %s | OpenMap %s"):format(
         ns.pinCount or 0, ns.minimapPinCount or 0,
         ns.areasActive and ("on (" .. (ns.areaCount or 0) .. " drawn)") or "|cffff4444not hooked|r",
         (LibStub and LibStub("HereBeDragons-Pins-2.0", true)) and "yes" or "no",
         ns.openMapActive and "yes" or "no"))
-    P(("OneForAll: %s (quest givers %s, quest mob icons %s) | quest givers drawn: %d"):format(
+    P(("OneForAll: %s (quest givers %s, quest mob icons %s, turn-in markers %s) | quest givers drawn: %d | turn-ins drawn: %d"):format(
         ns.OneForAllLoaded() and ("loaded" .. (ns.oneForAllName and (" as " .. ns.oneForAllName) or "")) or "not loaded",
         db.questGivers and "on" or "off",
         db.questMobs and "on" or "off",
-        ns.giverCount or 0))
+        db.turnInPins and "on" or "off (writs still shown)",
+        ns.giverCount or 0, ns.turnInCount or 0))
     local bundled = 0
     for _ in pairs(ns.StartsData and ns.StartsData.Quests or {}) do bundled = bundled + 1 end
     P(("quest giver data: %d quests bundled"):format(bundled))
@@ -585,6 +595,10 @@ local function Debug()
         for _, e in ipairs(ns.errors) do P("|cffff4444error|r " .. e) end
     else
         P("no errors caught")
+    end
+    for _, b in ipairs(QuestLiteDB and QuestLiteDB.blocked or {}) do
+        P(("|cffff4444game %s|r %s (%s, %s, v%s)"):format(b.kind or "blocked", b.fn or "?",
+            date("%b %d %H:%M", b.at or 0), b.combat and "in combat" or "out of combat", tostring(b.version)))
     end
     local mapID = C_Map.GetBestMapForUnit("player")
     local onMap = mapID and C_QuestLog.GetQuestsOnMap(mapID) or {}
@@ -599,6 +613,7 @@ local handlers = {}
 function handlers.ADDON_LOADED(name)
     if name == ADDON then
         ns.dbExisted = QuestLiteDB ~= nil -- not a fresh install
+        if ns.ApplyFactionFix then ns.Safe("faction data", ns.ApplyFactionFix) end
         QuestLiteDB = QuestLiteDB or {}
         db = QuestLiteDB
         ns.db = db
@@ -653,6 +668,7 @@ function ns.LoginMessage()
 end
 
 function handlers.PLAYER_LOGIN()
+    if ns.ApplyFactionFix then ns.Safe("faction data", ns.ApplyFactionFix) end
     ApplyOneForAll(db)
     BuildSettings()
     -- Late pass for anything that wanted a Blizzard frame that loads after us.
@@ -666,7 +682,17 @@ function handlers.PLAYER_LOGIN()
     end
 end
 
-function handlers.QUEST_LOG_UPDATE() RebuildCache() end
+-- QUEST_LOG_UPDATE can fire several times a second in a fight; one rebuild a
+-- tenth of a second later covers the whole burst (and makes far less garbage).
+local rebuildQueued = false
+function handlers.QUEST_LOG_UPDATE()
+    if rebuildQueued then return end
+    rebuildQueued = true
+    C_Timer.After(0.1, function()
+        rebuildQueued = false
+        ns.Safe("quest cache", RebuildCache)
+    end)
+end
 handlers.GOSSIP_SHOW = OnGossipShow
 handlers.QUEST_GREETING = OnQuestGreeting
 
@@ -685,6 +711,21 @@ function handlers.QUEST_COMPLETE()
 end
 
 f:SetScript("OnEvent", function(_, event, ...) handlers[event](...) end)
+-- The game blocked something and blamed QuestLite ("blocked from an action
+-- only available to the Blizzard UI"): keep what it was, so /ql debug can say.
+local function Blocked(event, addon, fn)
+    if addon ~= ADDON then return end
+    QuestLiteDB = QuestLiteDB or {}
+    local list = QuestLiteDB.blocked or {}
+    QuestLiteDB.blocked = list
+    table.insert(list, 1, { fn = tostring(fn), at = time(), combat = InCombatLockdown() and true or false,
+        kind = event == "ADDON_ACTION_FORBIDDEN" and "forbidden" or "blocked",
+        version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version") })
+    for i = #list, 6, -1 do list[i] = nil end
+end
+handlers.ADDON_ACTION_BLOCKED = function(...) Blocked("ADDON_ACTION_BLOCKED", ...) end
+handlers.ADDON_ACTION_FORBIDDEN = function(...) Blocked("ADDON_ACTION_FORBIDDEN", ...) end
+
 for event in pairs(handlers) do f:RegisterEvent(event) end
 
 ---------------------------------------------------------------------------

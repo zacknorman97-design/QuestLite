@@ -8,6 +8,31 @@
 -- givers); can be turned back on by hand.
 
 local ADDON, ns = ...
+
+-- Horde and Alliance sometimes differ in a quest's pre-quests or chain (see
+-- FactionFix in QuestStarts.lua). Applied once, when the player's faction is
+-- known, before anything reads the data.
+local factionFixed = false
+function ns.ApplyFactionFix()
+    if factionFixed then return end
+    local D = ns.StartsData
+    local fx = D and D.FactionFix
+    if not fx then factionFixed = true; return end
+    local faction = UnitFactionGroup and UnitFactionGroup("player")
+    if faction ~= "Horde" and faction ~= "Alliance" then return end -- not known yet
+    factionFixed = true
+    for qid, v in pairs(fx[faction == "Horde" and "H" or "A"] or {}) do
+        local q = D.Quests[qid]
+        if q then
+            q[4] = v[1] or nil
+            q[6] = v[2] or nil
+            q[7] = v[3] or nil
+            q[8] = v[4] or nil
+        end
+    end
+    D.FactionFix = nil -- the other side's rows aren't needed
+    if ns.QuestDataChanged then ns.QuestDataChanged() end
+end
 local HBDPins = LibStub and LibStub("HereBeDragons-Pins-2.0", true)
 local DATA = ns.StartsData
 local function IsSecret(v) return ns.IsSecret and ns.IsSecret(v) end
@@ -619,42 +644,87 @@ local function GiverByName()
 end
 ns.ResetGiverNames = function() giverByName = nil end
 
-local minimapText, minimapShift, inMinimapHook
-local function OnMinimapText(tt, text)
-    if inMinimapHook or tt ~= GameTooltip or not (ns.db and ns.db.tooltip) then return end
-    if type(text) ~= "string" or IsSecret(text) then return end
-    local owner = tt:GetOwner()
-    if owner ~= Minimap and not (owner and owner.GetParent and owner:GetParent() == Minimap) then return end
-    local names = GiverByName()
-    if not names then return end
+-- On Forever the game's minimap tooltip text is hidden from addons (every
+-- line is a "secret" value), so QuestLite can't read which NPC is under the
+-- cursor. Instead it works out which quest givers in its own data sit under
+-- the cursor, placing them exactly the way minimap icons are placed, and lists
+-- their quests.
+local HBD = LibStub and LibStub("HereBeDragons-2.0", true)
+local HIT_PX = 9 -- how close (in minimap pixels) a giver must be to the cursor
+
+local function CursorOffset()
+    local mm = Minimap
+    local cx, cy = GetCursorPosition()
+    local scale = mm:GetEffectiveScale()
+    local mx, my = mm:GetCenter()
+    if not (cx and mx) then return end
+    return cx / scale - mx, cy / scale - my
+end
+
+local function GiversUnderCursor()
+    if not (HBD and C_Minimap and C_Minimap.GetViewRadius) then return end
+    local zone = PlayerZone()
+    local entries = zone and DATA.Starts[zone]
+    if not entries then return end
+    local px, py, instance = HBD:GetPlayerWorldPosition()
+    if not px or IsSecret(px) then return end
+    local radius = C_Minimap.GetViewRadius()
+    if not radius or IsSecret(radius) or radius <= 0 then return end
+    local ox, oy = CursorOffset()
+    if not ox then return end
+    local w, h = Minimap:GetWidth() / 2, Minimap:GetHeight() / 2
+    local rotate = GetCVar and GetCVar("rotateMinimap") == "1"
+    local sinF, cosF
+    if rotate then
+        local facing = GetPlayerFacing and GetPlayerFacing()
+        if not facing or IsSecret(facing) then return end
+        sinF, cosF = math.sin(facing), math.cos(facing)
+    end
     if stateDirty or not completed then RefreshState() end
+    local showTrivial = ShowTrivial()
     local list, seen = {}, {}
-    for line in (text .. "\n"):gmatch("(.-)\n") do
-        local clean = line:gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""):gsub("%s+$", "")
-        for _, npc in ipairs(names[clean] or {}) do
-            for _, id in ipairs(DATA.Givers[npc] or {}) do
-                if not seen[id] then seen[id] = true; list[#list + 1] = id end
+    for i = 1, #entries, 3 do
+        local id = entries[i]
+        if not seen[id] then
+            local gx, gy, gInstance = HBD:GetWorldCoordinatesFromZone(entries[i + 1] / 1000, entries[i + 2] / 1000, zone)
+            if gx and gInstance == instance then
+                local xd, yd = px - gx, py - gy
+                if rotate then xd, yd = xd * cosF - yd * sinF, xd * sinF + yd * cosF end
+                local dx, dy = xd / radius * w, -(yd / radius) * h
+                if (dx - ox) ^ 2 + (dy - oy) ^ 2 <= HIT_PX * HIT_PX then
+                    local ok, trivial = Available(id)
+                    if ok and (not trivial or showTrivial) then seen[id] = true; list[#list + 1] = id end
+                end
             end
         end
     end
-    if #list == 0 then minimapText = nil return end
-    minimapText = text
+    return #list > 0 and list or nil
+end
+
+local minimapShift, minimapUp = nil, false
+local function OnMinimapTooltip(tt)
+    if tt ~= GameTooltip or not (ns.db and ns.db.tooltip) then return end
+    local list = GiversUnderCursor()
+    if not list then minimapUp = false; return end
+    minimapUp = true
     minimapShift = IsShiftKeyDown() and true or false
     ns.AddGiverLines(tt, list, minimapShift, ShowTrivial())
     tt:Show()
 end
-hooksecurefunc(GameTooltip, "SetText", function(tt, text) ns.Safe("minimap tooltip", OnMinimapText, tt, text) end)
+if TooltipDataProcessor and Enum.TooltipDataType and Enum.TooltipDataType.MinimapMouseover then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.MinimapMouseover, function(tt)
+        ns.Safe("minimap tooltip", OnMinimapTooltip, tt)
+    end)
+end
 
--- Shift pressed or released over a minimap blip: redraw it.
+-- Shift pressed or released over a minimap blip: ask the game to redo it.
 local minimapWatch = CreateFrame("Frame")
 minimapWatch:SetScript("OnUpdate", function()
-    if not minimapText then return end
-    if not GameTooltip:IsShown() or GameTooltip:GetOwner() ~= Minimap and not (GameTooltip:GetOwner() and GameTooltip:GetOwner():GetParent() == Minimap) then
-        minimapText = nil
-        return
-    end
+    if not minimapUp then return end
+    if not GameTooltip:IsShown() then minimapUp = false; return end
     if (IsShiftKeyDown() and true or false) ~= minimapShift then
-        GameTooltip:SetText(minimapText) -- our hook adds the quests again
+        minimapShift = IsShiftKeyDown() and true or false
+        if GameTooltip.RefreshData then GameTooltip:RefreshData() end
     end
 end)
 

@@ -113,7 +113,7 @@ local dq, db, ndq = { "QuestLiteDropQuests = {" }, {}, 0
 local function List(l) return l and ("{" .. table.concat(l, ",") .. "}") or "false" end
 for qid, q in pairs(R.quests) do
     if type(q) == "table" and not R.blacklist[qid] then
-        local sb = q[QK.startedBy]
+        local sb = (STARTED_BY and STARTED_BY(qid, q)) or q[QK.startedBy]
         for _, iid in ipairs(sb and sb[3] or {}) do
             local it = R.items[iid]
             local drops = it and it[IK.npcDrops]

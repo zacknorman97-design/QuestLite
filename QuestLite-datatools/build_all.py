@@ -40,6 +40,7 @@ L.globals().FILES = files
 L.execute(lua_file("sandbox.lua"))
 L.execute(lua_file("extract.lua"))
 
+L.execute(lua_file("corrections.lua"))  # QuestLite's own fixes (starts QuestieDB lacks)
 L.execute(lua_file("generate.lua"))
 L.execute(lua_file("chains.lua"))
 L.execute(lua_file("dungeons.lua"))

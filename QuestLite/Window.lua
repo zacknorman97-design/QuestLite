@@ -309,7 +309,7 @@ local function BuildParty(parent)
                 status.state:SetText(("In a party. You're sharing |cffffd100%d|r quests%s."):format(st.sent,
                     st.sentAgo and (", last sent " .. st.sentAgo .. "s ago") or "")
                     .. (st.throttled > 0 and ("  |cffffcc00Slowed by the game " .. st.throttled .. "x, all retried.|r") or "")
-                    .. (st.failed and ("  |cffff4444Send failed: " .. st.failed .. "|r") or ""))
+                    .. (st.failed and ("  |cffff4444%d message%s didn't send|r"):format(st.failed, st.failed == 1 and "" or "s") or ""))
                 for _, m in ipairs(st.members) do
                     if m.unsynced then
                         lines[#lines + 1] = ("%s  |cffffffff%d quests|r  |cff999999no QuestLite: locations only%s|r"):format(m.colored, m.count,

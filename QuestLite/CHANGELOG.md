@@ -1,5 +1,43 @@
 # QuestLite changelog
 
+## 2.0.4
+
+- **About 170 missing quests are back**, including Test of Faith, The Fargodeep Mine, The Jasperlode Mine, The Defias Brotherhood and nearly every escort quest (Rescue OOX-17/TN!, Stinky's Escape). The data build mistook a flag meaning "completed by exploring or a scripted event" for "holiday quest" and left them all out. Dungeon Prep gets 20 back too, like Willix the Importer, Jail Break! and Gnomer-gooooone!. Only real holiday quests are left out now
+- **Dungeon Prep sections fixed:** "Pick up inside" now means the giver (or the drop that starts it) is inside the dungeon. Quests you pick up outside, like Deviate Hides from Nalpak or Serpentbloom in Thunder Bluff, are under "Before you go" with where to get them. The "D" still marks quests whose objectives are inside
+- **Quest chains held together again:** normal chain steps like Hamuul Runetotem and Nara Wildmane were wrongly marked "Optional: leads to ..." and shown as loose quests, which broke chains apart all over the window. Only real optional lead-ins (like Trouble in the Deeps) are marked now, from QuestieDB's own breadcrumb list
+- **Forever's new dungeons in Dungeon Prep:** The Drowned City (quests 38-40), Krol'dok Stronghold (41-45), Alcaz Prison (53), Blackmaw Hold (55-60) and The Shaper's Terrace (60), from QuestieDB's latest data
+- Quest data refreshed from QuestieDB and Questie as of Dec 7: 29 new quests, 20 Horde/Alliance differences. Quests Forever removed or replaced are gone too, like the old tier 0.5 upgrade quests ("An Earnest Proposition", "Just Compensation"), which now use Forever's new versions
+- **Dungeon Prep, reorganised (like OneForAll's):** one row per dungeon quest, nothing else. Optional lead-ins and the chains outside the dungeon don't get rows of their own. Sections: Pick up now (outside), Pick up inside, In your quest log, Not yet. A quest behind earlier steps says how far along its path you are and what to do next, with where: "Chain 1/4 · next: KILL ON SIGHT: Dark Iron Dwarves · WANTED, Badlands (4, 47)", or why that step isn't open yet ("needs level 58"). When that step is already in your log it says so, in green. Later chain parts can no longer show as available before the parts before them
+- **Chain starts you can take now are in "Pick up now":** a quest outside the dungeon that starts a chain into it (Rear Guard Patrol, A Recipe For Death, Disharmony of Flame) gets its own row there, marked "Starts the chain to The Wrath of Rath'mael", with a map button. The locked dungeon quests point back to it ("Starts with Rear Guard Patrol, listed above · 3 steps"), or say what the start still needs ("needs Disharmony of Flame first"). On a chain you're on: "Chain in your log: finish ... (step 1 of 3)", in green
+- Quests that start from an item name the item ("Loot Crest of Lordaeron inside the dungeon"), even without drop data, and no longer say "(may need an earlier quest)"
+- Quests with no start in the data get their own "Start not known" section instead of "Pick up now"
+- **The five dungeon quests QuestieDB has no start for now have one**, looked up on warcraft.wiki.gg, Icy Veins and Warcraft Tavern: Abominable Creatures (Captain Truman, Ruins of Lordaeron), Ever After (Rugged Traveler, Blackrock Depths), Feeding Time! (Flesh-Eating Lasher, Blackmaw Hold), Digestible Research (Torn Field Journal by the entrance, The Shaper's Terrace) and Libram of Binding (Lorekeeper Lydros, Dire Maul)
+- Dungeon quests only one faction can take are hidden from the other, going by the quest's race requirement (Abominable Creatures and Digestible Research are Alliance-only)
+- Chain names keep their colons ("KILL ON SIGHT: Dark Iron Dwarves" showed as "KILL ON SIGHT  Dark Iron Dwarves")
+- **Quest chain on the quest page follows the quest's own path:** a side quest shows the steps that lead to it (The Elite of the Elite > Right Place, Wrong Time > A Little Payback), and each step is marked Done, In log, Required, Dungeon quest or This quest
+- **Branching chains elsewhere:** in the other tabs, quests that open after a step of a chain sit on that chain's card ("after part 2: Blood Red Bandanas") instead of standing alone
+
+## 2.0.3
+
+- Quest starter announcements link the quest properly. The link was built by hand and the server stripped it to plain text; QuestLite now asks the game for the quest first and uses its own link (plain [name] if the game doesn't have it within 2 seconds)
+- If the game ever blocks an action and blames QuestLite (the "blocked from an action only available to the Blizzard UI" popup), QuestLite remembers what was blocked and `/ql debug` shows it, so it can be fixed
+- **Craftsman's Writ turn-ins show with OneForAll:** when OneForAll is loaded, QuestLite leaves turn-in markers to it, but OneForAll has no turn-in data for writs, so nothing showed. QuestLite now always draws writ turn-ins. `/ql debug` shows whether turn-in markers are on and how many are drawn
+- **Turn-in "?" for quests with nowhere else to go:** a quest in your log with no objective location (like a Craftsman's Writ, whose items are crafted or bought) shows its turn-in as a grey "?" until it's done, then the usual yellow one. Its tooltip lists what's still needed with your progress (finished parts in green), then who to turn it in to
+- **Minimap quest giver tooltips work:** hovering a quest giver blip on the minimap lists the quests that giver has for you (Shift for objectives). The game hides minimap tooltip text from addons on Forever, so QuestLite now works out which givers are under the cursor from its own data instead of reading the name
+- **Faction differences:** where Horde and Alliance have different pre-quests or chain links for the same quest, QuestLite uses your faction's version (17 quests, from QuestieDB's faction corrections)
+- **More quest data:** quest givers listed only on the NPC's side and items listed as quest starters are now included (QuestieDB's item start list adds one more quest-starting drop). Craftsman's Writs never show a "!" at their turn-in NPC
+- **Smoother in fights:** QuestLite rebuilds its quest list once per burst of quest log updates instead of every time, which cuts work and memory churn while you kill quest mobs
+- **Party scan spread out:** checking what party members without QuestLite are on now runs over several frames, so it never causes a hitch
+- `/ql debug` shows memory in use after a cleanup, and before it. The old number included garbage Lua hadn't collected yet, which made it look much bigger
+
+## 2.0.2
+
+- Craftsman's Writs show their turn-in "?" on the map: 137 of the 150 writs now have a turn-in NPC (the other 13 have no turn-in data yet)
+- Quest data now includes QuestieDB's corrections from player traces, which record who starts and takes quests as seen in game. About 400 Forever quests that were missing are now known, and quests whose turn-in NPC was only listed there get a turn-in "?"
+- Dungeon Prep shows each dungeon's level range under its name and next to its title, like "Level 24-32" or "Raid, level 60". Dungeons without a standard range (Forever's own, Deeprun Tram) show their quests' levels instead, like "Quests 21-22"
+- Party sync: a party member whose full name has a space (like "Svp Reborn") was listed twice, once as synced and once as "no QuestLite", with doubled pins. Now they're one person
+- Party sync: objective text with color codes, or cut in the middle of an accented letter, made the game refuse the message (the "Send failed: 9"). Both are cleaned up before sending, and the Party card now says how many messages didn't send, only while it's recent
+
 ## 2.0.1
 
 - **Mobs that drop a quest starter:** their tooltip says what they drop and which quest it starts, like "Drops Sharptalon's Claw: starts [30] Sharptalon's Claw", while you can still take that quest. It notes when you already have the item, or when you're too low to start it. 73 quests from about 810 mobs, from QuestieDB

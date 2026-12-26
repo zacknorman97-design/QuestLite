@@ -93,6 +93,7 @@ local function Circle(pin, layer, sublevel, inset)
 end
 
 local function StylePin(pin, q)
+    pin.icon:SetDesaturated(false) -- a reused pin may have been a grey turn-in
     local c = q.complete and RING_COMPLETE or RING_PROGRESS
     pin.ring:SetColorTexture(c[1], c[2], c[3], 1)
     SetIcon(pin.icon, q)
@@ -187,7 +188,28 @@ local function TurnInOnEnter(self)
             if i > 1 then GameTooltip:AddLine(" ") end
             if i == 1 then GameTooltip:SetText(q.tag .. q.title, 0.4, 1, 0.4)
             else GameTooltip:AddLine(q.tag .. q.title, 0.4, 1, 0.4) end
-            GameTooltip:AddLine(t.npcName and ("Turn in to " .. t.npcName) or "Ready to turn in", 1, 0.82, 0)
+            if t.ready then
+                GameTooltip:AddLine(t.npcName and ("Turn in to " .. t.npcName) or "Ready to turn in", 1, 0.82, 0)
+            else
+                -- what's still needed: each objective with its progress, then where it goes
+                local any = false
+                for _, o in ipairs(q.objectives or {}) do
+                    local text = o.text
+                    if type(text) == "string" and text ~= "" and not (ns.IsSecret and ns.IsSecret(text)) then
+                        if not any then GameTooltip:AddLine("Still needed:", 1, 0.82, 0); any = true end
+                        if o.finished then
+                            GameTooltip:AddLine("  " .. text, 0.45, 0.75, 0.45)
+                        else
+                            GameTooltip:AddLine("  " .. text, 1, 1, 1, true)
+                        end
+                    end
+                end
+                if not any then
+                    local desc = QuestLiteObjectiveText and QuestLiteObjectiveText[t.questID]
+                    if type(desc) == "string" then GameTooltip:AddLine(desc, 1, 1, 1, true) end
+                end
+                GameTooltip:AddLine(t.npcName and ("Then turn in to " .. t.npcName .. " here") or "Then turn it in here", 0.7, 0.7, 0.7)
+            end
         end
     end
     GameTooltip:Show()
@@ -365,9 +387,27 @@ end
 local HUB_RADIUS = 0.03 -- turn-ins closer than 3% of the map share one zoomed-out "?"
 local turnInHubs = {}   -- { pin, probe, plains = {} }
 
+local function AnyReady(list)
+    for _, t in ipairs(list) do if t.ready then return true end end
+    return false
+end
+
+-- Craftsman's Writs turn in at NPCs only QuestLite's data knows (from player
+-- traces), so they're drawn even when turn-in markers are left to OneForAll.
+local function IsWrit(questID)
+    local q = ns.questByID[questID]
+    return q and type(q.title) == "string" and q.title:find("^Craftsman's Writ") ~= nil
+end
+
 local function PlaceTurnIns(list)
     wipe(turnInHubs)
-    if not ns.db.turnInPins then return end
+    ns.turnInCount = 0
+    if not ns.db.turnInPins then
+        local writs = {}
+        for _, t in ipairs(list) do if IsWrit(t.questID) then writs[#writs + 1] = t end end
+        list = writs
+    end
+    ns.turnInCount = #list
     local size = ns.db.pinSize or WORLD_SIZE
     -- 1) one spot per NPC (several quests to the same NPC share one "?")
     local spots, byKey = {}, {}
@@ -404,10 +444,20 @@ local function PlaceTurnIns(list)
             -- zoomed out: our style, one per hub
             local pin = AcquirePin("world", hubKey)
             pin:SetSize(size, size)
-            local q = ns.questByID[hub.turnIns[1].questID]
+            -- the hub looks "ready" if anything in it is
+            local lead = hub.turnIns[1]
+            for _, t in ipairs(hub.turnIns) do if t.ready then lead = t break end end
+            local q = ns.questByID[lead.questID]
             pin.questID = q.questID
             pin.turnIns = hub.turnIns
             StylePin(pin, q)
+            if not lead.ready then
+                SetTurnInAtlas(pin.icon)
+                pin.icon:SetDesaturated(true)
+                pin.ring:SetColorTexture(0.6, 0.6, 0.6, 1)
+            else
+                pin.icon:SetDesaturated(false)
+            end
             pin.level:SetText(#hub.turnIns > 1 and tostring(#hub.turnIns) or "")
             pin.level:SetTextColor(0.4, 1, 0.4)
             pin:SetScript("OnEnter", TurnInOnEnter)
@@ -425,6 +475,7 @@ local function PlaceTurnIns(list)
                 plain:SetSize(ps, ps)
                 plain.questID = sp.turnIns[1].questID
                 plain.turnIns = sp.turnIns
+                plain.icon:SetDesaturated(not AnyReady(sp.turnIns))
                 HBDPins:AddWorldMapIconMap(ADDON, plain, sp.mapID, sp.x, sp.y, HBD_PINS_WORLDMAP_SHOW_CONTINENT)
                 entry.plains[#entry.plains + 1] = plain
             end
@@ -436,6 +487,7 @@ local function PlaceTurnIns(list)
                 mini:SetSize(ms, ms)
                 mini.questID = sp.turnIns[1].questID
                 mini.turnIns = sp.turnIns
+                mini.icon:SetDesaturated(not AnyReady(sp.turnIns))
                 if HBDPins:AddMinimapIconMap(ADDON, mini, sp.mapID, sp.x, sp.y, true, false) then
                     ns.minimapPinCount = ns.minimapPinCount + 1
                 end
@@ -522,13 +574,15 @@ local function Refresh()
             tostring(q.complete), tostring(ObjectiveType(q)), tostring(q.level))
     end
     -- Turn-ins: every quest ready to hand in, wherever its turn-in NPC is.
+    -- A quest with nowhere to go for its objectives (Craftsman's Writs: the
+    -- items are crafted or bought) shows its turn-in as a grey "?" until done.
     local turnIns = {}
     for _, q in ipairs(ns.quests) do
-        if q.complete then
-            local mapID, x, y, npcName = TurnInSpot(q, loc[q.questID])
+        if q.complete or not loc[q.questID] then
+            local mapID, x, y, npcName = TurnInSpot(q, q.complete and loc[q.questID] or nil)
             if mapID then
-                turnIns[#turnIns + 1] = { questID = q.questID, mapID = mapID, x = x, y = y, npcName = npcName }
-                parts[#parts + 1] = ("T%d:%d:%.3f:%.3f"):format(q.questID, mapID, x, y)
+                turnIns[#turnIns + 1] = { questID = q.questID, mapID = mapID, x = x, y = y, npcName = npcName, ready = q.complete }
+                parts[#parts + 1] = ("T%d:%d:%.3f:%.3f:%s"):format(q.questID, mapID, x, y, tostring(q.complete))
             end
         end
     end

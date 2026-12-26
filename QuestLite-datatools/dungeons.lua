@@ -170,9 +170,10 @@ for qid, q in pairs(R.quests) do
     if type(q) == "table" and q[QK.name] and not R.blacklist[qid] then
         local zone = q[QK.zoneOrSort]
         local d = zone and zone > 0 and areaToDungeon[zone]
-        local special = q[QK.specialFlags] or 0
-        if d and (special & 2) == 0 then
-            local sb = q[QK.startedBy] or {}
+        -- (specialFlags bit 2 means "completed by exploration or a scripted
+        -- event", like an escort: those are real dungeon quests, so kept)
+        if d then
+            local sb = (STARTED_BY and STARTED_BY(qid, q)) or q[QK.startedBy] or {}
             local giver, mapID, x, y, inside, faction
             for _, nid in ipairs(sb[1] or {}) do
                 local n = R.npcs[nid]
@@ -199,12 +200,29 @@ for qid, q in pairs(R.quests) do
                 end
             end
             if not giver and sb[3] and #sb[3] > 0 then giver = "item"; inside = true end
+            -- QuestLite's own corrections (corrections.lua) for starts QuestieDB lacks
+            local fix = not giver and QL_CORRECTIONS and QL_CORRECTIONS.dungeonStarts[qid]
+            if fix then giver, inside, faction, mapID, x, y = fix.giver, fix.inside, fix.faction, nil, nil, nil end
+            -- a quest only one side can take: from its race requirement
+            if not faction then
+                local races = GEN.RaceList(q[QK.requiredRaces])
+                if races then
+                    local a, h = false, false
+                    for _, r in ipairs(races) do
+                        if r == 1 or r == 3 or r == 4 or r == 7 or r == 11 then a = true end
+                        if r == 2 or r == 5 or r == 6 or r == 8 or r == 10 then h = true end
+                    end
+                    if a and not h then faction = "A" elseif h and not a then faction = "H" end
+                end
+            end
             if not NeedsDungeon(q, d) and NearEntrance(q, d) then groupWork[qid] = true end
             byDungeon[d] = byDungeon[d] or {}
             table.insert(byDungeon[d], {
                 qid, q[QK.name], q[QK.questLevel] or 0, q[QK.requiredLevel] or 0,
                 giver, mapID, x and math.floor(x * 10 + 0.5) or nil, y and math.floor(y * 10 + 0.5) or nil,
-                (not info[qid]) and faction or nil, inside and 1 or nil, NeedsDungeon(q, d) and 1 or nil,
+                faction, inside and 1 or nil, NeedsDungeon(q, d) and 1 or nil,
+                -- [12] the item that starts it, for "Loot <item> inside the dungeon"
+                giver == "item" and sb[3][1] or nil,
             })
             count = count + 1
         end
@@ -222,8 +240,9 @@ for _, id in ipairs(ids) do
     table.sort(list, function(a, b) if a[3] ~= b[3] then return a[3] < b[3] end return a[1] < b[1] end)
     local rows = {}
     for _, e in ipairs(list) do
-        rows[#rows + 1] = ("{%d,%s,%d,%d,%s,%s,%s,%s,%s,%s,%s}"):format(e[1], q(e[2]), e[3], e[4], q(e[5]),
-            tostring(e[6] or "nil"), tostring(e[7] or "nil"), tostring(e[8] or "nil"), q(e[9]), tostring(e[10] or "nil"), tostring(e[11] or "nil"))
+        rows[#rows + 1] = ("{%d,%s,%d,%d,%s,%s,%s,%s,%s,%s,%s%s}"):format(e[1], q(e[2]), e[3], e[4], q(e[5]),
+            tostring(e[6] or "nil"), tostring(e[7] or "nil"), tostring(e[8] or "nil"), q(e[9]), tostring(e[10] or "nil"), tostring(e[11] or "nil"),
+            e[12] and ("," .. e[12]) or "")
     end
     local d = dungeons[id]
     t[#t + 1] = ("[%d]={%s,%s,{%s}},"):format(id, q(d.name), tostring(d.parent and R.areaToMap[d.parent] or "nil"), table.concat(rows, ","))

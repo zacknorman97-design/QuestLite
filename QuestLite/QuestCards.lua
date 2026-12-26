@@ -53,16 +53,16 @@ end
 -- A breadcrumb: an optional lead-in that closes once you take the quest it
 -- points to (Trouble in the Deeps -> The Essence of Aku'Mai). Returns that quest.
 function ns.BreadcrumbTarget(id)
-    local ids, names = ns.ChainQuests(ns.ChainIndex and ns.ChainIndex(id))
-    local q = ns.StartsData and ns.StartsData.Quests[id]
-    if not (ids and q and type(q[8]) == "table") then return end
-    for pos, cid in ipairs(ids) do
-        if cid == id and ids[pos + 1] then
-            for _, ex in ipairs(q[8]) do
-                if ex == ids[pos + 1] then return ids[pos + 1], names[pos + 1] end
-            end
-        end
+    local D = ns.StartsData
+    local target = D and D.Breadcrumb and D.Breadcrumb[id]
+    if not target then return end
+    local tq = D.Quests[target]
+    local name = tq and tq[1]
+    if not name then
+        local ids, names = ns.ChainQuests(ns.ChainIndex and ns.ChainIndex(id))
+        for k, cid in ipairs(ids or {}) do if cid == target then name = names[k] end end
     end
+    return target, name or ("quest " .. target)
 end
 
 -- A chain as your character sees it: parts meant for the other side
@@ -106,7 +106,8 @@ function ns.QuestStartText(e)
     if giver == "item" then
         LoadText()
         local d = QuestLiteDropQuests and QuestLiteDropQuests[id]
-        local item = d and ItemName(d[4]) or "an item"
+        local itemID = (d and d[4]) or e[12]
+        local item = itemID and ItemName(itemID) or "an item"
         local mob = d and d[10] ~= "" and d[10] or nil
         local place = e.dungeon and "inside the dungeon" or (d and ZoneName(d[7]) and ("in " .. ZoneName(d[7]))) or nil
         local verb = "Loot " .. item .. (mob and (" from " .. mob) or "") .. (place and (" " .. place) or "")
@@ -122,7 +123,7 @@ function ns.QuestStartText(e)
     elseif zoneName then
         return ("Pick up in %s%s"):format(zoneName, coords), zoneName .. coords, "npc"
     end
-    return "Start unknown", "Unknown", "unknown"
+    return "Where it starts isn't in the quest data yet", "Not in the quest data yet", "unknown"
 end
 
 -- status, text, r, g, b
@@ -156,6 +157,9 @@ function ns.QuestStatusOf(e)
             end
             return "maybe", where, 1, 0.82, 0
         end
+        -- a quest that starts from a looted item or inside the dungeon has no
+        -- giver to check, so no "may need" guess for it
+        if giver == "item" or inside or not giver then return "maybe", where, 1, 0.82, 0 end
         return "maybe", where .. " (may need an earlier quest)", 1, 0.82, 0
     end
     if ok then return "available", where, 1, 0.82, 0 end
@@ -323,7 +327,141 @@ end)
 -- Cards from records
 ---------------------------------------------------------------------------
 -- records: quest records to show; opts.mapID: prefer starts in this zone for chain parts
+-- The quests that lead to this one, in order, ending with it: its own chain,
+-- or for a side quest the chain up to the part that opens it.
+function ns.QuestPath(id)
+    local ci = ns.ChainIndex and ns.ChainIndex(id)
+    local ids, names = ns.MyChain(ci)
+    if ids and #ids >= 2 then return ids, names end
+    local D = ns.StartsData
+    local q = D and D.Quests[id]
+    for _, list in ipairs({ q and q[7] or {}, q and q[6] or {} }) do
+        for _, p in ipairs(list) do
+            local pids, pnames = ns.MyChain(ns.ChainIndex and ns.ChainIndex(p))
+            for pos, cid in ipairs(pids or {}) do
+                if cid == p then
+                    local outIds, outNames = {}, {}
+                    for k = 1, pos do outIds[k], outNames[k] = pids[k], pnames[k] end
+                    outIds[pos + 1], outNames[pos + 1] = id, q and q[1] or "?"
+                    return outIds, outNames
+                end
+            end
+        end
+    end
+end
+
+-- Dungeon Prep: one row per dungeon quest (like OneForAll). A quest behind
+-- earlier steps says how far along its path you are and what to do next;
+-- the full path is on the quest page.
+local function BuildPathCards(records, opts)
+    local cards, seenName = {}, {}
+    local heads, headOrder = {}, {} -- chain starts you can take now, with what they lead to
+    local inList = {}
+    for _, e in ipairs(records) do inList[e[1]] = true end
+    -- optional lead-ins to quests listed here aren't rows of their own (decided
+    -- up front, so a chain that starts with one can still put it in Pick up now)
+    local skip = {}
+    for _, e in ipairs(records) do
+        local target = ns.BreadcrumbTarget(e[1])
+        if target and inList[target] then skip[e[1]] = true end
+    end
+    for id in pairs(skip) do inList[id] = nil end
+    for _, e in ipairs(records) do
+        -- an optional lead-in to a quest listed here isn't a dungeon quest itself
+        if skip[e[1]] then e = nil end
+        if e then
+        local st0, text0 = ns.QuestStatusOf(e)
+        if st0 ~= "other" and (st0 ~= "done" or (opts and opts.showDone)) and not seenName[e[2]] then
+            local state, text, chainActive, startLoc
+            if st0 == "done" then state, text = "done", "You have completed this quest"
+            elseif st0 == "log" then state, text = "log", "In your quest log"
+            else
+                -- the first step on its path you haven't done
+                local ids, names = ns.QuestPath(e[1])
+                local at
+                for k, cid in ipairs(ids or {}) do
+                    if cid == e[1] then break end
+                    if not Done(cid) then at = k; break end
+                end
+                local total
+                for k, cid in ipairs(ids or {}) do if cid == e[1] then total = k end end
+                if at and total then
+                    state = "later"
+                    local cid = ids[at]
+                    if Active(cid) then
+                        chainActive = true
+                        text = ("Chain in your log: finish %s (step %d of %d)"):format(names[at], at, total)
+                    else
+                        local rec = (ns.DungeonRecord and ns.DungeonRecord(cid)) or ns.QuestRecord(cid, opts and opts.mapID)
+                        local ok, _, why = ns.QuestAvailability(cid)
+                        local how = ok and rec and ns.QuestStartText(rec)
+                        local head = (at == 1) and ("Chain start: %s"):format(names[at])
+                            or ("Chain step %d of %d: %s"):format(at, total, names[at])
+                        -- a step you can take now gets its own row in Pick up now
+                        if how and rec and not inList[cid] then
+                            if not heads[cid] then
+                                heads[cid] = { rec = rec, leads = {}, seen = {} }
+                                headOrder[#headOrder + 1] = cid
+                            end
+                            if not heads[cid].seen[e[2]] then
+                                heads[cid].seen[e[2]] = true
+                                table.insert(heads[cid].leads, e[2])
+                            end
+                        end
+                        if inList[cid] or (how and rec) then
+                            -- that step has its own row in this list
+                            text = ("%s %s, listed above"):format(at == 1 and "Starts with" or ("Step %d of %d is"):format(at, total), names[at])
+                            if not ok and why then text = text .. " (" .. (why:gsub("^requires ", "needs ")) .. ")" end
+                            startLoc = ok and rec and LocOf(rec) or nil
+                        elseif why then
+                            text = head .. " (" .. (why:gsub("^requires ", "needs ")) .. ")"
+                        else
+                            text = head
+                        end
+                        if at == 1 then text = text .. (" · %d steps"):format(total) end
+                    end
+                else
+                    state = (st0 == "later") and "later" or "available"
+                    text = text0
+                end
+            end
+            -- the same quest twice (two copies): the one you can take wins
+            local key = e[2]
+            seenName[key] = true
+            local pids = ns.QuestPath(e[1])
+            local depth = 0
+            for k, cid in ipairs(pids or {}) do if cid == e[1] then depth = k end end
+            cards[#cards + 1] = { single = true, level = e[3], depth = depth, steps = { {
+                id = e[1], name = e[2], level = e[3], rec = e, next = true, state = state, text = text,
+                chainActive = chainActive, loc = (state == "available") and LocOf(e) or startLoc } } }
+        end
+        end
+    end
+    for _, cid in ipairs(headOrder) do
+        local h = heads[cid]
+        local rec = h.rec
+        cards[#cards + 1] = { single = true, level = rec[3] or 0, depth = 0, steps = { {
+            id = cid, name = rec[2], level = rec[3], rec = rec, next = true, state = "available",
+            text = (ns.QuestStartText(rec)),
+            extraNote = "Starts the chain to " .. table.concat(h.leads, ", "),
+            loc = LocOf(rec) } } }
+    end
+    local sectionOf = opts and opts.sectionOf
+    for _, card in ipairs(cards) do
+        if sectionOf then card.order, card.section = sectionOf(card) end
+        card.order = card.order or 0
+    end
+    table.sort(cards, function(a, b)
+        if a.order ~= b.order then return a.order < b.order end
+        if a.level ~= b.level then return a.level < b.level end
+        if a.depth ~= b.depth then return a.depth < b.depth end -- earlier in its chain first
+        return a.steps[1].name < b.steps[1].name
+    end)
+    return cards
+end
+
 local function BuildCards(records, opts)
+    if opts and opts.paths then return BuildPathCards(records, opts) end
     local cards, byChain = {}, {}
     local recOf = {}
     for _, e in ipairs(records) do recOf[e[1]] = e end
@@ -332,7 +470,7 @@ local function BuildCards(records, opts)
         if st ~= "other" and (st ~= "done" or (opts and opts.showDone)) then
             local ci = ns.ChainIndex and ns.ChainIndex(e[1])
             local ids, names = ns.MyChain(ci)
-            if ids and #ids >= 2 then
+            if ids and #ids >= 2 and not (opts and opts.flat) then
                 if not byChain[ci] then
                     local card = { chain = ci, level = e[3], steps = {}, total = #ids, first = names[1] }
                     byChain[ci] = card
@@ -363,7 +501,23 @@ local function BuildCards(records, opts)
                 if e[3] < byChain[ci].level then byChain[ci].level = e[3] end
             else
                 local st2, text = ns.QuestStatusOf(e)
-                cards[#cards + 1] = { single = true, level = e[3], steps = { {
+                -- in a flat list, chain parts sort in chain order
+                local chainPos, chainKey = nil, ci
+                if ids then for pos, cid in ipairs(ids) do if cid == e[1] then chainPos = pos end end end
+                if not chainPos and opts and opts.flat then
+                    -- a side quest: right after the chain part that opens it
+                    local q = ns.StartsData and ns.StartsData.Quests[e[1]]
+                    for _, list in ipairs({ q and q[7] or {}, q and q[6] or {} }) do
+                        for _, p in ipairs(list) do
+                            local pci = ns.ChainIndex and ns.ChainIndex(p)
+                            local pids = pci and ns.MyChain(pci)
+                            for pos, cid in ipairs(pids or {}) do
+                                if cid == p and not chainPos then chainKey, chainPos = pci, pos + 0.5 end
+                            end
+                        end
+                    end
+                end
+                cards[#cards + 1] = { single = true, level = e[3], chainKey = chainKey, chainPos = chainPos, steps = { {
                     id = e[1], name = e[2], level = e[3], rec = e, next = true,
                     state = st2 == "done" and "done" or st2 == "log" and "log" or (st2 == "later" and "later" or "available"),
                     text = st2 == "done" and "You have completed this quest" or text,
@@ -371,6 +525,48 @@ local function BuildCards(records, opts)
             end
         end
     end
+    -- Branches: a quest that opens after a step of a chain shown here (Blood Red
+    -- Bandanas after part 2 of The Elite of the Elite) joins that chain's card
+    -- instead of standing alone pointing at a quest you can't see.
+    local stepAt = {}
+    for _, card in ipairs(cards) do
+        if not card.single then for _, st in ipairs(card.steps) do stepAt[st.id] = { card = card, step = st } end end
+    end
+    if next(stepAt) and not (opts and opts.flat) then
+        local D = ns.StartsData
+        local kept = {}
+        for _, card in ipairs(cards) do
+            local home
+            if card.single then
+                local q = D and D.Quests[card.steps[1].id]
+                for _, list in ipairs({ q and q[7] or {}, q and q[6] or {} }) do
+                    for _, p in ipairs(list) do
+                        if not home and stepAt[p] then home = stepAt[p] end
+                    end
+                end
+            end
+            if home then
+                local st = card.steps[1]
+                st.branch, st.afterPos, st.afterName = true, home.step.pos, home.step.name
+                if st.state == "later" then
+                    st.text = ("Opens after part %d of this chain (%s)"):format(home.step.pos, home.step.name)
+                end
+                home.card.branches = home.card.branches or {}
+                -- the same quest twice (two copies of it): keep the one you can take
+                local dup
+                for k, b in ipairs(home.card.branches) do if b.name == st.name then dup = k end end
+                if not dup then
+                    table.insert(home.card.branches, st)
+                elseif home.card.branches[dup].state == "later" and st.state ~= "later" then
+                    home.card.branches[dup] = st
+                end
+            else
+                kept[#kept + 1] = card
+            end
+        end
+        cards = kept
+    end
+
     -- optional sections (class milestones, turn-ins first, ...)
     local sectionOf = opts and opts.sectionOf
     for _, card in ipairs(cards) do
@@ -381,6 +577,10 @@ local function BuildCards(records, opts)
         if a.order ~= b.order then return a.order < b.order end
         if not sectionOf and (a.single or false) ~= (b.single or false) then return not a.single end
         if a.level ~= b.level then return a.level < b.level end
+        if a.chainKey and a.chainKey == b.chainKey and a.chainPos and b.chainPos and a.chainPos ~= b.chainPos then
+            return a.chainPos < b.chainPos
+        end
+        if (a.chainKey or 0) ~= (b.chainKey or 0) then return (a.chainKey or 0) < (b.chainKey or 0) end
         -- same quest twice (Alliance and Horde copies): the one you can take first
         local ra = (a.steps[1] and a.steps[1].text or ""):find("may need", 1, true) and 1 or 0
         local rb = (b.steps[1] and b.steps[1].text or ""):find("may need", 1, true) and 1 or 0
@@ -664,7 +864,8 @@ function ns.NewQuestList(parent, top)
         p:SetHeight(20)
         p.icon = p:CreateTexture(nil, "ARTWORK"); p.icon:SetSize(14, 14); p.icon:SetPoint("LEFT", 2, 0)
         p.text = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); p.text:SetPoint("LEFT", p.icon, "RIGHT", 6, 0)
-        p.text:SetPoint("RIGHT", -4, 0); p.text:SetJustifyH("LEFT"); p.text:SetWordWrap(false)
+        p.label = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); p.label:SetPoint("RIGHT", -6, 0)
+        p.text:SetPoint("RIGHT", p.label, "LEFT", -8, 0); p.text:SetJustifyH("LEFT"); p.text:SetWordWrap(false)
         p:SetHighlightAtlas("Options_List_Active", "ADD")
         p:SetScript("OnClick", function(self) if self.step then L:ShowDetail(self.step, true) end end)
         p:Hide()
@@ -758,7 +959,8 @@ function ns.NewQuestList(parent, top)
             r.step = st
             local isDrop = st.rec and st.rec[5] == "item" and st.state == "available"
             r.icon:SetTexture(isDrop and ICON.drop or ICON[st.state] or ICON.locked)
-            local part = inChain and ("|cff999999%d.|r "):format(st.pos) or ""
+            local part = (inChain and st.pos) and ("|cff999999%d.|r "):format(st.pos)
+                or (st.branch and ("|cff999999after part %d:|r "):format(st.afterPos or 0)) or ""
             if line.kind == "detail" then
                 local w = width - indent - 22 - (st.loc and 110 or 8)
                 r.icon:SetPoint("TOPLEFT", indent, -4)
@@ -770,9 +972,10 @@ function ns.NewQuestList(parent, top)
                 local c = ns.DifficultyColor({ level = st.level or 0 })
                 r.title:SetTextColor(c.r, c.g, c.b)
                 local note
-                if L.opts and L.opts.note then note = L.opts.note(st.id) else note = ns.DefaultQuestNote(st.id) end
+                if L.opts and L.opts.note then note = L.opts.note(st.id, st) else note = ns.DefaultQuestNote(st.id) end
                 r.status:SetText((st.text or "") .. (note and ("  |cff66ccff" .. note .. "|r") or ""))
                 if st.state == "done" then r.status:SetTextColor(0.45, 0.75, 0.45)
+                elseif st.state == "later" and st.chainActive then r.status:SetTextColor(0.45, 0.9, 0.45) -- on its way
                 elseif st.state == "later" then r.status:SetTextColor(1, 0.35, 0.35)
                 elseif st.state == "log" then r.status:SetTextColor(0.3, 1, 0.3)
                 else r.status:SetTextColor(0.95, 0.85, 0.5) end
@@ -861,6 +1064,7 @@ function ns.NewQuestList(parent, top)
                 else
                     local meta = ("%d parts"):format(card.total) .. (card.done >= card.total and " · |cff73bf73complete|r"
                         or card.done > 0 and (" · %d done"):format(card.done) or "")
+                        .. (card.branches and (" · opens %d side quest%s"):format(#card.branches, #card.branches == 1 and "" or "s") or "")
                     local lastStep = card.steps[#card.steps]
                     local finalReward = lastStep and ns.RewardText and ns.RewardText(lastStep.id, 1)
                     if finalReward then meta = meta .. " · ends with " .. finalReward end
@@ -881,6 +1085,15 @@ function ns.NewQuestList(parent, top)
                     if nxt and not self.expanded[card.chain] then
                         lines[#lines + 1] = { kind = "compact", step = nxt, card = card, thenLine = true,
                             more = #card.steps - afterNext }
+                    end
+                    -- side quests the chain opens: full line once you can take
+                    -- them, a short "after part N" line until then
+                    for _, br in ipairs(card.branches or {}) do
+                        if br.state == "later" or br.state == "locked" then
+                            lines[#lines + 1] = { kind = "compact", step = br, card = card }
+                        else
+                            lines[#lines + 1] = { kind = "detail", step = br, card = card }
+                        end
                     end
                 end
                 if not (sectionLine and sectionLine.closed) then lines[#lines + 1] = { kind = "gap" } end
@@ -950,8 +1163,7 @@ function ns.NewQuestList(parent, top)
         local c = ns.DifficultyColor({ level = rec[3] or 0 })
         Place(detail.title, LevelTag({ level = rec[3], rec = rec }) .. (rec[2] or step.name), 4)
         detail.title:SetTextColor(c.r, c.g, c.b)
-        local ci = ns.ChainIndex and ns.ChainIndex(id)
-        local ids, names = ns.MyChain(ci)
+        local ids, names = ns.QuestPath(id)
         if ids and #ids < 2 then ids, names = nil, nil end
         if ids then
             local pos
@@ -1100,6 +1312,15 @@ function ns.NewQuestList(parent, top)
                 p.icon:SetDesaturated(state == "locked")
                 local partRec = ns.QuestRecord(cid, self.opts and self.opts.mapID)
                 p.text:SetText(("%d. %s%s"):format(k, LevelTag({ level = partRec[3], rec = partRec }), names[k]))
+                -- what this step is to you, on the right
+                local label, lr, lg, lb
+                if state == "done" then label, lr, lg, lb = "Done", 0.45, 0.75, 0.45
+                elseif state == "log" then label, lr, lg, lb = "In log", 0.4, 0.8, 1
+                elseif cid == id then label, lr, lg, lb = "This quest", 1, 0.82, 0
+                elseif ns.NeedsDungeon(ns.DungeonRecord and ns.DungeonRecord(cid) or partRec) then label, lr, lg, lb = "Dungeon quest", 1, 0.82, 0
+                else label, lr, lg, lb = "Required", 0.7, 0.7, 0.7 end
+                p.label:SetText(label)
+                p.label:SetTextColor(lr, lg, lb)
                 if cid == id then p.text:SetTextColor(1, 0.82, 0)
                 elseif state == "done" then p.text:SetTextColor(0.45, 0.75, 0.45)
                 else p.text:SetTextColor(0.8, 0.8, 0.8) end

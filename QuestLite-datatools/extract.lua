@@ -39,6 +39,7 @@ local QuestieDB = {
     classKeys = forever.classKeys or classic.classKeys,
     npcFlags = forever.npcFlags or classic.npcFlags,
     sortKeys = E.sortKeys, specialFlags = E.specialFlags, questFlags = E.questFlags,
+    itemClasses = E.itemClasses,
     factionIDs = E.factionIDs, npcRanks = E.npcRanks, waypointPresets = E.waypointPresets,
 }
 for k, v in pairs(QuestieDB) do if v == nil then QuestieDB[k] = Permissive_("QuestieDB." .. k) end end
@@ -149,11 +150,21 @@ local order = {
     { "legacy/classicQuestFixes.lua", "QuestieQuestFixes", quests },
     { "legacy/classicNPCFixes.lua", "QuestieNPCFixes", npcs },
     { "legacy/classicObjectFixes.lua", "QuestieObjectFixes", objects },
-    { "generated/foreverBaseQuest.lua", "ForeverBaseQuest", quests },
+    { "legacy/classicItemFixes.lua", "QuestieItemFixes", items },
     { "generated/foreverBaseNpc.lua", "ForeverBaseNpc", npcs },
     { "generated/foreverBaseObject.lua", "ForeverBaseObject", objects },
+    { "generated/foreverBaseQuest.lua", "ForeverBaseQuest", quests },
+    { "generated/foreverBaseItem.lua", "ForeverBaseItem", items },
+    -- player-trace corrections (who starts and takes each quest, as seen in
+    -- game): QuestieDB applies these after the base and before authored fixes
+    { "traces/foreverQuestTraces.lua", "ForeverQuestTraces", quests },
+    { "traces/foreverNpcTraces.lua", "ForeverNpcTraces", npcs },
+    { "traces/foreverItemTraces.lua", "ForeverItemTraces", items },
+    { "traces/foreverObjectTraces.lua", "ForeverObjectTraces", objects },
+    { "traces/foreverQuestRelationTraces.lua", "ForeverQuestRelationTraces", quests },
     { "foreverQuestFixes.lua", "ForeverQuestFixes", quests },
     { "foreverNPCFixes.lua", "ForeverNpcFixes", npcs },
+    { "foreverItemFixes.lua", "ForeverItemFixes", items },
     { "foreverObjectFixes.lua", "ForeverObjectFixes", objects },
 }
 for _, step in ipairs(order) do
@@ -165,6 +176,61 @@ for _, step in ipairs(order) do
     print(("%-34s %s"):format(step[1], ok and "applied" or ("FAILED: " .. tostring(err))))
 end
 print("correction rows applied:", applied)
+
+-- Faction-specific corrections (QuestieDB's LoadFactionFixes / LoadDynamic):
+-- evaluated once as Horde and once as Alliance, kept aside, and turned into a
+-- small per-faction override table by generate.lua. Class-specific bits pick
+-- nothing (no class here).
+FACTION_ROWS = { Horde = {}, Alliance = {} }
+do
+    local loaders = {
+        { "QuestieQuestFixes", "LoadFactionFixes" },
+        { "ForeverQuestFixes", "LoadDynamic" },
+    }
+    for faction, out in pairs(FACTION_ROWS) do
+        rawset(env, "UnitFactionGroup", function() return faction end)
+        rawset(env, "UnitClassBase", function() return nil end)
+        local n = 0
+        for _, l in ipairs(loaders) do
+            local mod = modules[l[1]]
+            local ok, rows = pcall(function() return mod[l[2]](mod) end)
+            if ok and type(rows) == "table" then
+                for qid, row in pairs(rows) do
+                    if type(row) == "table" then
+                        out[qid] = out[qid] or {}
+                        table.insert(out[qid], row)
+                        n = n + 1
+                    end
+                end
+            else
+                print(("faction fixes %s.%s (%s): FAILED %s"):format(l[1], l[2], faction, tostring(rows)))
+            end
+        end
+        print(("faction fixes %s: %d rows"):format(faction, n))
+    end
+    rawset(env, "UnitFactionGroup", nil)
+    rawset(env, "UnitClassBase", nil)
+end
+APPLY_ROWS = Apply
+COPY = copy
+
+-- Items that start quests (QuestieDB applies this list "no new entries, no
+-- overwrites": it only fills an empty startQuest on items that exist).
+do
+    local filled = 0
+    local ok, err = pcall(function()
+        RunIn(env, file(CORR .. "legacy/itemStartFixes.lua"), "legacy/itemStartFixes.lua")
+        for iid, row in pairs(modules.QuestieItemStartFixes:LoadAutomaticQuestStarts()) do
+            local it = items[iid]
+            if it and type(row) == "table" then
+                for k, v in pairs(row) do
+                    if it[k] == nil then it[k] = copy(v); filled = filled + 1 end
+                end
+            end
+        end
+    end)
+    print("item quest starts:", ok and (filled .. " filled") or ("FAILED: " .. tostring(err)))
+end
 
 ---------------------------------------------------------------------------
 -- Questie's blacklist, as Questie's Forever build evaluates it

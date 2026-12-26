@@ -64,6 +64,8 @@ local function Pump()
     end
     table.remove(outbox, 1)
     if not ok or (type(result) == "number" and result ~= 0) or result == false then
+        stats.failedCount = (stats.failedCount or 0) + 1
+        stats.failedAt = GetTime()
         stats.failed = tostring(ok and result or "error")
     end
     burst = burst + 1
@@ -121,7 +123,22 @@ local function SplitObjective(text)
     return text, nil
 end
 
-local function Clean(str) return (str:gsub("[~%^\r\n:,]", " ")) end
+-- "|" starts an escape sequence and the game refuses addon messages with a
+-- broken one (send result 9), so it goes too.
+local function Clean(str) return (str:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[~%^\r\n:,|]", " ")) end
+
+-- Cut to at most n bytes without splitting a multi-byte character (a split
+-- one makes the whole message invalid).
+local function CutUTF8(str, n)
+    if #str <= n then return str end
+    local cut = n
+    while cut > 0 do
+        local b = str:byte(cut + 1)
+        if not b or b < 0x80 or b >= 0xC0 then break end -- next byte starts a character
+        cut = cut - 1
+    end
+    return str:sub(1, cut)
+end
 
 local function QuestParts(q)
     local names, prog = {}, {}
@@ -133,7 +150,7 @@ local function QuestParts(q)
         end
     end
     local n = table.concat(names, "~")
-    if #n > 200 then n = n:sub(1, 200) end
+    n = CutUTF8(n, 200)
     return n, table.concat(prog, ",")
 end
 
@@ -216,6 +233,17 @@ end
 -- Receiving
 ---------------------------------------------------------------------------
 local members = {}  -- short name -> { quests = { [id] = {mapID,x,y,type} }, building = {...}, seq }
+
+-- Does this party member run QuestLite? On Forever a sender's name can be
+-- longer than what the party frame gives addons ("Svp Reborn" vs "Svp"), so
+-- a name that matches up to a space counts as the same person.
+local function SyncedAs(name)
+    if not name then return end
+    if stats.from[name] then return name end
+    for k in pairs(stats.from) do
+        if k:sub(1, #name + 1) == name .. " " or name:sub(1, #k + 1) == k .. " " then return k end
+    end
+end
 
 -- Is this sender still in our party? Messages only arrive over the group
 -- channel, so we only need this to drop people who have left. Names on
@@ -367,7 +395,11 @@ local function Restore(name)
     return { class = sv.class, quests = list, sig = sv.ids, at = sv.at }
 end
 
-local function ScanUnsynced()
+-- Asking the game about every quest for every party member is a few thousand
+-- calls: in the background it runs in slices across frames so it never hitches.
+local SLICE = 600
+local scanYield -- set while a background scan runs
+local function ScanUnsyncedNow()
     scanStats.runs, scanStats.at = scanStats.runs + 1, GetTime()
     scanStats.members = {}
     if not (Enabled() and InParty()) then
@@ -386,21 +418,26 @@ local function ScanUnsynced()
         scanStats.members[#scanStats.members + 1] = st
         if name and not IsSecret(name) then
             present[name] = true
-            if not restored and not seen[name] and not stats.from[name] then
+            if not restored and not seen[name] and not SyncedAs(name) then
                 seen[name] = Restore(name)
                 if seen[name] then changed = true end
             end
         end
         if not name or IsSecret(name) then st.why = "name hidden by the game"
-        elseif stats.from[name] then st.why = "runs QuestLite (synced)"
+        elseif SyncedAs(name) then st.why = "runs QuestLite (synced)"
         elseif selfNames[name] then st.why = "that's you"
         elseif not UnitIsConnected(unit) then st.why = "offline (keeping what we last saw)" end
         if name and not IsSecret(name) and UnitIsConnected(unit) then
-            if not stats.from[name] and not selfNames[name] then -- they don't sync: ask the game
+            if SyncedAs(name) then
+                if seen[name] then seen[name] = nil; Saved()[name] = nil; changed = true end
+            elseif not selfNames[name] then -- they don't sync: ask the game
                 local _, class = UnitClass(unit)
                 local list = {}
                 st.found, st.located, st.errors = 0, 0, 0
+                local n = 0
                 for qid in pairs(D and D.Quests or {}) do
+                    n = n + 1
+                    if scanYield and n % SLICE == 0 then scanYield() end
                     local ok, on = pcall(C_QuestLog.IsUnitOnQuest, unit, qid)
                     if not ok then st.errors = st.errors + 1 end
                     if ok and on == true then
@@ -439,11 +476,37 @@ local function Ago(at)
     if s < 5400 then return math.floor(s / 60 + 0.5) .. " min ago" end
     return math.floor(s / 3600 + 0.5) .. " h ago"
 end
+-- Background version: one slice per frame; a scan asked for while one runs
+-- starts again once it's done.
+local scanRunning, scanAgain = false, false
+local function ScanUnsynced()
+    if scanRunning then scanAgain = true; return end
+    scanRunning = true
+    local co = coroutine.create(function()
+        scanYield = coroutine.yield
+        ScanUnsyncedNow()
+    end)
+    local function Step()
+        local ok, err = coroutine.resume(co)
+        if not ok then
+            scanYield, scanRunning = nil, false
+            ns.Safe("party scan", error, err, 0)
+            return
+        end
+        if coroutine.status(co) == "dead" then
+            scanYield, scanRunning = nil, false
+            if scanAgain then scanAgain = false; C_Timer.After(0.5, function() ns.Safe("party scan", ScanUnsynced) end) end
+        else
+            C_Timer.After(0, Step)
+        end
+    end
+    Step()
+end
 ns.ScanUnsyncedParty = ScanUnsynced
 
 -- /ql scan: run it now and say what happened, step by step.
 function ns.PartyScanReport()
-    ScanUnsynced()
+    if not scanRunning then ScanUnsyncedNow() end -- /ql scan: all at once, then report
     local out = {}
     if scanStats.skipped then out[1] = "party scan skipped: " .. scanStats.skipped; return out end
     out[1] = ("party scan: %d party member%s, objective spots %s"):format(#scanStats.members, #scanStats.members == 1 and "" or "s",
@@ -640,7 +703,7 @@ function ns.PartyDebug()
     out[1] = ("party quests: %s | in party: %s (%s) | sent %d quests %s%s"):format(
         Enabled() and "on" or "off", inParty and "yes" or "no", Channel(), stats.sent,
         stats.sentAt and ("%ds ago"):format(GetTime() - stats.sentAt) or "never",
-        stats.failed and (" |cffff4444(send failed: " .. stats.failed .. ")|r") or "")
+        stats.failed and (" |cffff4444(%d sends failed, last code %s)|r"):format(stats.failedCount or 1, stats.failed) or "")
         .. ((stats.throttled or 0) > 0 and (" |cffffcc00(slowed by the game " .. stats.throttled .. "x, all retried)|r") or "")
     local any = false
     for name, st in pairs(stats.from) do
@@ -650,9 +713,11 @@ function ns.PartyDebug()
     if not any then out[#out + 1] = "  nothing received from party members yet (they need the same QuestLite version)" end
     if stats.secret then out[#out + 1] = "  some party data was hidden by the game" end
     for name, sd in pairs(seen) do
-        local n = 0
-        for _ in pairs(sd.quests) do n = n + 1 end
-        out[#out + 1] = ("  %s has no QuestLite: %d of their quests found through the game"):format(name, n)
+        if not SyncedAs(name) then
+            local n = 0
+            for _ in pairs(sd.quests) do n = n + 1 end
+            out[#out + 1] = ("  %s has no QuestLite: %d of their quests found through the game"):format(name, n)
+        end
     end
     out[#out + 1] = ("  party pins drawn: %d"):format(ns.partyPinCount or 0)
     return out
@@ -670,7 +735,7 @@ local function Draw()
         local names = {}
         for name in pairs(members) do names[#names + 1] = name end
         table.sort(names)
-        for name in pairs(seen) do if not members[name] then names[#names + 1] = name end end
+        for name in pairs(seen) do if not members[name] and not SyncedAs(name) then names[#names + 1] = name end end
         table.sort(names)
         for _, name in ipairs(names) do
             local src = members[name] or seen[name]
@@ -860,7 +925,7 @@ function ns.PartyStatus()
             ago = math.floor(GetTime() - st.at) }
     end
     for name, sd in pairs(seen) do
-        if not stats.from[name] then
+        if not SyncedAs(name) then
             local c = sd.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[sd.class]
             local n = 0
             for _ in pairs(sd.quests) do n = n + 1 end
@@ -872,6 +937,8 @@ function ns.PartyStatus()
     return {
         enabled = Enabled() and true or false, inParty = InParty() and true or false,
         sent = stats.sent or 0, sentAgo = stats.sentAt and math.floor(GetTime() - stats.sentAt) or nil,
-        throttled = stats.throttled or 0, failed = stats.failed, members = list,
+        throttled = stats.throttled or 0,
+        -- only recent failures: one bad message an hour ago isn't news
+        failed = stats.failedAt and GetTime() - stats.failedAt < 300 and (stats.failedCount or 1) or nil, members = list,
     }
 end

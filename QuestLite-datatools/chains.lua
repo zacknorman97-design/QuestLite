@@ -89,9 +89,9 @@ end
 do
     local NK = R.npcKeys
     local names, n = {}, 0
-    for _, q in pairs(R.quests) do
+    for qid, q in pairs(R.quests) do
         if type(q) == "table" then
-            local sb = q[QK.startedBy]
+            local sb = STARTED_BY and STARTED_BY(qid, q) or q[QK.startedBy]
             for _, nid in ipairs(sb and sb[1] or {}) do
                 local npc = R.npcs[nid]
                 if npc and not names[nid] and type(npc[NK.name]) == "string" then names[nid] = npc[NK.name]; n = n + 1 end

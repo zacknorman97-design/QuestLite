@@ -35,6 +35,21 @@ ns.CHANGES = {
         { "OpenMap", "In its stitched view, quest areas show for the zones around the one you're looking at too." },
         { "Commands", "/ql opens the window, /ql new shows this page, /ql missing and /ql report copy info for bug reports, /ql learned shows learned quests." },
 
+        { heading = "New in 2.0.4" },
+        { "170 quests back", "Test of Faith, The Defias Brotherhood, most escort quests and more were missing and now show." },
+        { "New dungeons", "The Drowned City, Krol'dok Stronghold, Alcaz Prison, Blackmaw Hold and The Shaper's Terrace in Dungeon Prep." },
+        { "Chains fixed", "Quest chains hold together again, and side quests a chain opens sit on that chain's card." },
+        { "Clearer Dungeon Prep", "One row per dungeon quest, with how far along its chain you are and what to do next." },
+
+        { heading = "New in 2.0.3" },
+        { "Writs on the map", "Craftsman's Writs show a grey \"?\" where to hand them in, even before they're done." },
+        { "Minimap quest giver tooltips", "Hover a quest giver on the minimap to see the quests it has for you." },
+        { "Smoother in fights", "Less work and less memory churn while quest objectives update." },
+
+        { heading = "New in 2.0.2" },
+        { "Craftsman's Writ turn-ins", "Writs show where to hand them in, along with about 400 Forever quests that were missing." },
+        { "Dungeon level ranges", "Each dungeon in Dungeon Prep shows its level range, like \"Level 24-32\"." },
+
         { heading = "New in 2.0.1" },
         { "Mobs that drop quest starters", "Their tooltip says what they drop and which quest it starts, while you can still take it." },
         { "Quest starters on the map", "A \"!\" with a small bag where a quest-starting item drops, with who drops it." },

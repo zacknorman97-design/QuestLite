@@ -22,9 +22,13 @@ local function Chain(i)
     local str = D and D.chains[i]
     if not str then return end
     c = { ids = {}, names = {} }
-    for id, name in str:gmatch("(%d+):([^|]*)") do
-        c.ids[#c.ids + 1] = tonumber(id)
-        c.names[#c.names + 1] = name
+    for idText, name in str:gmatch("(%d+):([^|]*)") do
+        local id = tonumber(idText)
+        c.ids[#c.ids + 1] = id
+        -- the chain data drops ":" from names ("KILL ON SIGHT  Dark Iron
+        -- Dwarves"): the quest's own name when QuestLite has it
+        local q = ns.StartsData and ns.StartsData.Quests[id]
+        c.names[#c.names + 1] = (q and q[1]) or name:gsub("  ", ": ")
     end
     parsed[i] = c
     return c
